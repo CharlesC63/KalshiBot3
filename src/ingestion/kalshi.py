@@ -35,6 +35,7 @@ import asyncio
 import base64
 import json
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
@@ -285,6 +286,14 @@ def _request(
                 return resp.json()
 
         except httpx.HTTPStatusError as e:
+            # Log the response body for all errors so we can diagnose
+            try:
+                err_body = e.response.text
+            except Exception:
+                err_body = "<could not read body>"
+            logger.error(
+                f"Kalshi API {e.response.status_code} {method} {path}: {err_body}"
+            )
             if attempt < _max_retries - 1 and e.response.status_code >= 500:
                 wait = _base_backoff * (2**attempt)
                 logger.warning(f"Kalshi API error {e.response.status_code}, retry in {wait:.1f}s")
@@ -461,9 +470,12 @@ def place_order(
         "side": side,
         "type": order_type,
         "count": contracts,
+        "client_order_id": str(uuid.uuid4()),
     }
     if order_type == "limit":
         body["yes_price" if side == "yes" else "no_price"] = price_cents
+
+    logger.info(f"Submitting order: {body}")
 
     data = _request("POST", "/portfolio/orders", json_body=body)
     order = data.get("order", data)

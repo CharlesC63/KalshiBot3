@@ -319,6 +319,12 @@ class KalshiBotOrchestrator:
         if not station:
             return
 
+        # Guard: skip if orderbook has no liquidity (mid_price == 0 or None)
+        if not orderbook.mid_price or orderbook.mid_price <= 0:
+            logger.debug(f"Orderbook empty for {ticker} (mid_price={orderbook.mid_price}), skipping")
+            ctx.state = MarketState.MONITORING
+            return
+
         # Step 1: Gather signal inputs
         forecast = self._forecasts.get((station, "max"))
         if not forecast:
@@ -326,11 +332,13 @@ class KalshiBotOrchestrator:
             ctx.state = MarketState.MONITORING
             return
 
+        market_price_yes = orderbook.mid_price / 100.0
+
         market = KalshiMarket(ticker=ticker, title=ticker, status="open")
         signal_inputs = SignalInputs(
             station=station,
             market_ticker=ticker,
-            market_price_yes=orderbook.mid_price / 100.0 if orderbook.mid_price else 0.5,
+            market_price_yes=market_price_yes,
             calibrated_forecast=forecast,
             metar_obs=None,
             nws_forecast=None,
@@ -354,7 +362,7 @@ class KalshiBotOrchestrator:
         # Step 4: Kelly sizing
         kelly_result = self.kelly_sizer.compute_single_bet_kelly(
             p_yes=settlement.p_yes,
-            market_price_yes=orderbook.mid_price / 100.0 if orderbook.mid_price else 0.5,
+            market_price_yes=market_price_yes,
             kelly_fraction=settings.KELLY_FRACTION,
         )
 
@@ -367,7 +375,7 @@ class KalshiBotOrchestrator:
                 station=station,
                 side=kelly_result.best_side,
                 settlement_probability=settlement.p_yes,
-                market_price=orderbook.mid_price / 100.0 if orderbook.mid_price else 0.5,
+                market_price=market_price_yes,
                 edge_cents=kelly_result.edge_cents,
                 signal_breakdown=combined.signal_breakdown if combined else {},
             )
