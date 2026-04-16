@@ -165,6 +165,7 @@ class MarketContext:
     """
     ticker: str
     station: str
+    title: str = ""  # Market title for settlement direction parsing
     state: MarketState = MarketState.IDLE
     last_orderbook: Optional[Orderbook] = None
     last_forecast: Optional[CalibratedForecast] = None
@@ -383,7 +384,7 @@ class KalshiBotOrchestrator:
 
         market_price_yes = orderbook.mid_price / 100.0
 
-        market = KalshiMarket(ticker=ticker, title=ticker, status="open")
+        market = KalshiMarket(ticker=ticker, title=ctx.title or ticker, status="open")
         signal_inputs = SignalInputs(
             station=station,
             market_ticker=ticker,
@@ -968,6 +969,7 @@ class KalshiBotOrchestrator:
                     self.market_contexts[market.ticker] = MarketContext(
                         ticker=market.ticker,
                         station=station,
+                        title=market.title or market.ticker,
                         state=MarketState.MONITORING,
                     )
                     new_tickers.append(market.ticker)
