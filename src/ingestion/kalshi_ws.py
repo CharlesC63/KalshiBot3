@@ -247,11 +247,10 @@ class KalshiWSClient:
         if not ticker:
             return
 
-        # v2 API may use yes_dollars/no_dollars or yes/no keys
-        yes_raw = data.get("yes_dollars", data.get("yes", []))
-        no_raw = data.get("no_dollars", data.get("no", []))
-
         if msg_type == "orderbook_snapshot":
+            # v2 uses yes_dollars_fp / no_dollars_fp
+            yes_raw = data.get("yes_dollars_fp", data.get("yes", []))
+            no_raw = data.get("no_dollars_fp", data.get("no", []))
             orderbook = Orderbook(
                 ticker=ticker,
                 timestamp=datetime.utcnow(),
@@ -260,48 +259,44 @@ class KalshiWSClient:
             )
             self._orderbooks[ticker] = orderbook
         else:
-            # Delta update — apply to existing orderbook
+            # v2 delta is a single level: {side, price_dollars, delta_fp}
             existing = self._orderbooks.get(ticker)
             if existing is None:
-                # No snapshot yet; treat delta as snapshot
-                orderbook = Orderbook(
-                    ticker=ticker,
-                    timestamp=datetime.utcnow(),
-                    yes_bids=_parse_ob_levels(yes_raw),
-                    yes_asks=_parse_ob_levels(no_raw),
-                )
-                self._orderbooks[ticker] = orderbook
-            else:
-                orderbook = self._apply_delta(existing, yes_raw, no_raw)
-                self._orderbooks[ticker] = orderbook
+                # No snapshot yet; skip delta
+                return
+            orderbook = self._apply_single_delta(existing, data)
+            self._orderbooks[ticker] = orderbook
 
         await self.on_orderbook(ticker, self._orderbooks[ticker])
 
     @staticmethod
-    def _apply_delta(existing: Orderbook, yes_raw: list, no_raw: list) -> Orderbook:
-        """Apply an orderbook delta to produce an updated orderbook.
+    def _apply_single_delta(existing: Orderbook, data: dict) -> Orderbook:
+        """Apply a single-level orderbook delta (Kalshi v2 format).
 
-        Delta format: each price level is [price, new_size] (dollar strings or cent ints).
-        If new_size is 0, remove that price level.
+        v2 delta format: {side: "yes"|"no", price_dollars: "0.12", delta_fp: "5.00"}
+        delta_fp is the new total size at that price (0 = remove level).
         """
+        side = data.get("side", "")
+        price_dollars = data.get("price_dollars", "0")
+        delta_fp = data.get("delta_fp", "0")
+
+        price_cents = int(round(float(price_dollars) * 100))
+        new_size = int(round(float(delta_fp)))
+
         yes_bids = {price: size for price, size in existing.yes_bids}
         yes_asks = {price: size for price, size in existing.yes_asks}
 
-        for level in _parse_ob_levels(yes_raw):
-            price, size = level
-            if size == 0:
-                yes_bids.pop(price, None)
+        if side == "yes":
+            if new_size == 0:
+                yes_bids.pop(price_cents, None)
             else:
-                yes_bids[price] = size
-
-        for level in _parse_ob_levels(no_raw):
-            price, size = level
-            if size == 0:
-                yes_asks.pop(price, None)
+                yes_bids[price_cents] = new_size
+        elif side == "no":
+            if new_size == 0:
+                yes_asks.pop(price_cents, None)
             else:
-                yes_asks[price] = size
+                yes_asks[price_cents] = new_size
 
-        # Reconstruct sorted lists
         sorted_bids = sorted(yes_bids.items(), key=lambda x: -x[0])
         sorted_asks = sorted(yes_asks.items(), key=lambda x: x[0])
 

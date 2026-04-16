@@ -83,7 +83,7 @@ class TestOrderbookDelta:
 
     @pytest.mark.asyncio
     async def test_delta_updates_price_level(self):
-        """Delta should update existing price levels."""
+        """v2 single-level delta should update existing price levels."""
         received = []
 
         async def on_orderbook(ticker: str, ob: Orderbook):
@@ -91,39 +91,36 @@ class TestOrderbookDelta:
 
         client = KalshiWSClient(on_orderbook=on_orderbook)
 
-        # First send a snapshot
+        # First send a snapshot (v2 format with dollar strings)
         await client._handle_message({
             "type": "orderbook_snapshot",
             "msg": {
                 "market_ticker": "HIGHNY-T85",
-                "yes": [[55, 10], [54, 20]],
-                "no": [[57, 15]],
+                "yes_dollars_fp": [["0.5500", "10.00"], ["0.5400", "20.00"]],
+                "no_dollars_fp": [["0.5700", "15.00"]],
             },
         })
 
-        # Then send a delta that updates bid at 55 and adds bid at 56
+        # Then send a v2 single-level delta updating yes @ 55c
         await client._handle_message({
             "type": "orderbook_delta",
             "msg": {
                 "market_ticker": "HIGHNY-T85",
-                "yes": [[55, 25], [56, 5]],
-                "no": [],
+                "side": "yes",
+                "price_dollars": "0.5500",
+                "delta_fp": "25.00",
             },
         })
 
         assert len(received) == 2
         updated_ob = received[1]
-        # Bids should be sorted descending by price
-        bid_prices = [p for p, _ in updated_ob.yes_bids]
-        assert bid_prices == [56, 55, 54]
-        # Size at 55 should be updated to 25
         bid_dict = {p: s for p, s in updated_ob.yes_bids}
         assert bid_dict[55] == 25
-        assert bid_dict[56] == 5
+        assert bid_dict[54] == 20
 
     @pytest.mark.asyncio
     async def test_delta_removes_price_level(self):
-        """Delta with size=0 should remove that price level."""
+        """v2 single-level delta with size=0 should remove that price level."""
         received = []
 
         async def on_orderbook(ticker: str, ob: Orderbook):
@@ -135,8 +132,8 @@ class TestOrderbookDelta:
             "type": "orderbook_snapshot",
             "msg": {
                 "market_ticker": "HIGHNY-T85",
-                "yes": [[55, 10], [54, 20]],
-                "no": [[57, 15]],
+                "yes_dollars_fp": [["0.5500", "10.00"], ["0.5400", "20.00"]],
+                "no_dollars_fp": [["0.5700", "15.00"]],
             },
         })
 
@@ -145,8 +142,9 @@ class TestOrderbookDelta:
             "type": "orderbook_delta",
             "msg": {
                 "market_ticker": "HIGHNY-T85",
-                "yes": [[55, 0]],
-                "no": [],
+                "side": "yes",
+                "price_dollars": "0.5500",
+                "delta_fp": "0.00",
             },
         })
 
@@ -159,8 +157,8 @@ class TestOrderbookDelta:
 class TestApplyDelta:
     """Test the static _apply_delta method directly."""
 
-    def test_apply_delta_add_and_update(self):
-        """Apply delta should add new levels and update existing ones."""
+    def test_apply_single_delta_yes(self):
+        """Apply single delta should update yes side."""
         existing = Orderbook(
             ticker="TEST",
             timestamp=datetime.utcnow(),
@@ -168,18 +166,28 @@ class TestApplyDelta:
             yes_asks=[[52, 10]],
         )
 
-        yes_raw = [[50, 20], [49, 7]]   # Update 50, add 49
-        no_raw = [[52, 0], [53, 15]]     # Remove 52, add 53
-
-        result = KalshiWSClient._apply_delta(existing, yes_raw, no_raw)
+        # Update yes @ 50c to size 20
+        delta = {"side": "yes", "price_dollars": "0.5000", "delta_fp": "20.00"}
+        result = KalshiWSClient._apply_single_delta(existing, delta)
         bid_dict = {p: s for p, s in result.yes_bids}
         assert bid_dict[50] == 20
-        assert bid_dict[49] == 7
         assert bid_dict[48] == 5
 
+    def test_apply_single_delta_no_remove(self):
+        """Apply single delta should remove level when size is 0."""
+        existing = Orderbook(
+            ticker="TEST",
+            timestamp=datetime.utcnow(),
+            yes_bids=[[50, 10]],
+            yes_asks=[[52, 10], [53, 5]],
+        )
+
+        # Remove no @ 52c
+        delta = {"side": "no", "price_dollars": "0.5200", "delta_fp": "0.00"}
+        result = KalshiWSClient._apply_single_delta(existing, delta)
         ask_dict = {p: s for p, s in result.yes_asks}
         assert 52 not in ask_dict
-        assert ask_dict[53] == 15
+        assert ask_dict[53] == 5
 
 
 class TestSubscriptionTracking:
