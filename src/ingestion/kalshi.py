@@ -71,21 +71,20 @@ class KalshiMarket:
 class Orderbook:
     """Kalshi orderbook snapshot.
 
-    Attributes:
-        ticker: Market ticker.
-        timestamp: When the snapshot was taken.
-        yes_bids: List of [price_cents, size] for YES bids (descending by price).
-        yes_asks: List of [price_cents, size] for YES asks (ascending by price).
-        mid_price: Midpoint between best bid and best ask in cents.
-        spread_cents: Spread between best bid and ask in cents.
-        depth_imbalance: (total_bid_size - total_ask_size) / total_size.
-            Positive = more buying interest, negative = more selling.
+    Following KalshiBot 2.0 convention:
+        yes_bids: YES-side bids [[price_cents, size], ...] sorted descending.
+        yes_asks: YES-side asks [[price_cents, size], ...] sorted ascending.
+            These are derived from NO bids: YES ask = 100 - NO bid.
+        no_bids_raw: Raw NO-side bids for delta application.
+        mid_price: Midpoint between best YES bid and best YES ask in cents.
+        spread_cents: Spread between best YES bid and ask.
     """
 
     ticker: str
     timestamp: datetime
-    yes_bids: list[list[int]]  # [[price_cents, size], ...]
-    yes_asks: list[list[int]]  # [[price_cents, size], ...]
+    yes_bids: list[list[int]]  # [[price_cents, size], ...] descending
+    yes_asks: list[list[int]]  # [[price_cents, size], ...] ascending (converted from NO)
+    no_bids_raw: list[list[int]] = field(default_factory=list)  # raw NO bids for deltas
     mid_price: float = 0.0
     spread_cents: float = 0.0
     depth_imbalance: float = 0.0
@@ -94,8 +93,8 @@ class Orderbook:
 
     def __post_init__(self):
         if self.yes_bids and self.yes_asks:
-            self.best_bid = self.yes_bids[0][0]
-            self.best_ask = self.yes_asks[0][0]
+            self.best_bid = self.yes_bids[0][0]   # highest YES bid
+            self.best_ask = self.yes_asks[0][0]    # lowest YES ask (already converted)
             self.mid_price = (self.best_bid + self.best_ask) / 2.0
             self.spread_cents = self.best_ask - self.best_bid
 
@@ -346,6 +345,17 @@ def get_market(ticker: str) -> KalshiMarket:
     )
 
 
+def _no_bids_to_yes_asks(no_bids: list[list[int]]) -> list[list[int]]:
+    """Convert raw NO bids to YES asks (KalshiBot 2.0 convention).
+
+    NO bid at price P = YES ask at price (100 - P).
+    Returns sorted ascending by YES ask price (lowest first).
+    """
+    yes_asks = [[100 - price, size] for price, size in no_bids]
+    yes_asks.sort(key=lambda x: x[0])  # ascending
+    return yes_asks
+
+
 def _parse_ob_levels(raw_levels: list) -> list[list[int]]:
     """Convert orderbook levels to [[price_cents, size], ...] format.
 
@@ -392,11 +402,16 @@ def get_orderbook(ticker: str, depth: int = 10) -> Orderbook:
         yes_raw = ob_legacy.get("yes", [])
         no_raw = ob_legacy.get("no", [])
 
+    yes_bids = sorted(_parse_ob_levels(yes_raw), key=lambda x: -x[0])  # descending
+    no_bids_raw = sorted(_parse_ob_levels(no_raw), key=lambda x: -x[0])  # descending by NO price
+    yes_asks = _no_bids_to_yes_asks(no_bids_raw)  # convert: YES ask = 100 - NO bid
+
     return Orderbook(
         ticker=ticker,
         timestamp=datetime.utcnow(),
-        yes_bids=_parse_ob_levels(yes_raw),
-        yes_asks=_parse_ob_levels(no_raw),
+        yes_bids=yes_bids,
+        yes_asks=yes_asks,
+        no_bids_raw=no_bids_raw,
     )
 
 

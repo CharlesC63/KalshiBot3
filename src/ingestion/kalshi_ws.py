@@ -25,7 +25,7 @@ from typing import Any, Callable, Awaitable
 from loguru import logger
 
 from config.settings import settings
-from src.ingestion.kalshi import Orderbook, _parse_ob_levels, Trade, _sign_request
+from src.ingestion.kalshi import Orderbook, _parse_ob_levels, _no_bids_to_yes_asks, Trade, _sign_request
 
 
 class KalshiWSClient:
@@ -251,11 +251,15 @@ class KalshiWSClient:
             # v2 uses yes_dollars_fp / no_dollars_fp
             yes_raw = data.get("yes_dollars_fp", data.get("yes", []))
             no_raw = data.get("no_dollars_fp", data.get("no", []))
+            yes_bids = sorted(_parse_ob_levels(yes_raw), key=lambda x: -x[0])
+            no_bids_raw = sorted(_parse_ob_levels(no_raw), key=lambda x: -x[0])
+            yes_asks = _no_bids_to_yes_asks(no_bids_raw)
             orderbook = Orderbook(
                 ticker=ticker,
                 timestamp=datetime.utcnow(),
-                yes_bids=_parse_ob_levels(yes_raw),
-                yes_asks=_parse_ob_levels(no_raw),
+                yes_bids=yes_bids,
+                yes_asks=yes_asks,
+                no_bids_raw=no_bids_raw,
             )
             self._orderbooks[ticker] = orderbook
         else:
@@ -275,6 +279,8 @@ class KalshiWSClient:
 
         v2 delta format: {side: "yes"|"no", price_dollars: "0.12", delta_fp: "5.00"}
         delta_fp is the new total size at that price (0 = remove level).
+
+        Following KalshiBot 2.0: update raw side, then recompute yes_asks from no_bids_raw.
         """
         side = data.get("side", "")
         price_dollars = data.get("price_dollars", "0")
@@ -284,7 +290,7 @@ class KalshiWSClient:
         new_size = int(round(float(delta_fp)))
 
         yes_bids = {price: size for price, size in existing.yes_bids}
-        yes_asks = {price: size for price, size in existing.yes_asks}
+        no_bids = {price: size for price, size in existing.no_bids_raw}
 
         if side == "yes":
             if new_size == 0:
@@ -293,18 +299,21 @@ class KalshiWSClient:
                 yes_bids[price_cents] = new_size
         elif side == "no":
             if new_size == 0:
-                yes_asks.pop(price_cents, None)
+                no_bids.pop(price_cents, None)
             else:
-                yes_asks[price_cents] = new_size
+                no_bids[price_cents] = new_size
 
         sorted_bids = sorted(yes_bids.items(), key=lambda x: -x[0])
-        sorted_asks = sorted(yes_asks.items(), key=lambda x: x[0])
+        sorted_no_bids = sorted(no_bids.items(), key=lambda x: -x[0])
+        no_bids_raw = [list(p) for p in sorted_no_bids]
+        yes_asks = _no_bids_to_yes_asks(no_bids_raw)
 
         return Orderbook(
             ticker=existing.ticker,
             timestamp=datetime.utcnow(),
             yes_bids=[list(p) for p in sorted_bids],
-            yes_asks=[list(p) for p in sorted_asks],
+            yes_asks=yes_asks,
+            no_bids_raw=no_bids_raw,
         )
 
     async def _zombie_detector(self) -> None:

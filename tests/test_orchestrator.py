@@ -24,11 +24,22 @@ _DUMMY_PARAMS = EMOSParams(a=0.0, b=1.0, c=0.0, d=1.0, crps_score=0.5, fitted_da
 
 
 def _make_orderbook(ticker: str = "KXTEMP-B75", mid: int = 50) -> Orderbook:
+    """Create a test orderbook with the desired mid price.
+
+    yes_bids: YES-side bids (sorted descending).
+    yes_asks: YES-side asks (sorted ascending), converted from NO bids.
+    no_bids_raw: Raw NO bids for delta application.
+    mid_price = (best_bid + best_ask) / 2.
+    """
+    yes_bid = mid - 1  # e.g. 49 for mid=50
+    yes_ask = mid + 1  # e.g. 51 for mid=50
+    no_bid = 100 - yes_ask  # e.g. 49 (raw NO bid that maps to YES ask 51)
     return Orderbook(
         ticker=ticker,
         timestamp="2026-04-16T12:00:00Z",
-        yes_bids=[[mid - 2, 10]],
-        yes_asks=[[mid + 2, 10]],
+        yes_bids=[[yes_bid, 10]],
+        yes_asks=[[yes_ask, 10]],
+        no_bids_raw=[[no_bid, 10]],
     )
 
 

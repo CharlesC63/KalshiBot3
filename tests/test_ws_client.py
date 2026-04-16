@@ -35,12 +35,15 @@ class TestOrderbookSnapshot:
 
         client = KalshiWSClient(on_orderbook=on_orderbook)
 
+        # v2 format: yes_dollars_fp / no_dollars_fp with dollar strings
+        # YES bids at 55c and 54c, NO bids at 43c and 42c
+        # best_bid=55, best_ask=100-43=57, mid=(55+57)/2=56
         snapshot_msg = {
             "type": "orderbook_snapshot",
             "msg": {
                 "market_ticker": "HIGHNY-26APR16-T85",
-                "yes": [[55, 10], [54, 20]],
-                "no": [[57, 15], [58, 25]],
+                "yes_dollars_fp": [["0.5400", "20.00"], ["0.5500", "10.00"]],
+                "no_dollars_fp": [["0.4200", "25.00"], ["0.4300", "15.00"]],
             },
         }
 
@@ -50,10 +53,15 @@ class TestOrderbookSnapshot:
         ticker, ob = received[0]
         assert ticker == "HIGHNY-26APR16-T85"
         assert ob.ticker == "HIGHNY-26APR16-T85"
+        # yes_bids sorted descending: [55, 54]
         assert ob.yes_bids == [[55, 10], [54, 20]]
+        # yes_asks converted from NO bids: NO 42->YES 58, NO 43->YES 57, sorted ascending
         assert ob.yes_asks == [[57, 15], [58, 25]]
-        assert ob.mid_price == (55 + 57) / 2.0
-        assert ob.spread_cents == 57 - 55
+        # no_bids_raw stored for delta application
+        assert ob.no_bids_raw == [[43, 15], [42, 25]]
+        # best_bid=55, best_ask=57 (lowest YES ask), mid=(55+57)/2=56
+        assert ob.mid_price == 56.0
+        assert ob.spread_cents == 2  # 57-55
 
     @pytest.mark.asyncio
     async def test_snapshot_updates_local_state(self):
@@ -75,7 +83,8 @@ class TestOrderbookSnapshot:
 
         ob = client.get_orderbook("HIGHCHI-26APR16-T80")
         assert ob is not None
-        assert ob.mid_price == (42 + 44) / 2.0
+        # YES bid=42, NO bid=44 -> YES ask=100-44=56, mid=(42+56)/2=49
+        assert ob.mid_price == (42 + 56) / 2.0
 
 
 class TestOrderbookDelta:
@@ -164,6 +173,7 @@ class TestApplyDelta:
             timestamp=datetime.utcnow(),
             yes_bids=[[50, 10], [48, 5]],
             yes_asks=[[52, 10]],
+            no_bids_raw=[[48, 10]],  # NO bid 48 -> YES ask 52
         )
 
         # Update yes @ 50c to size 20
@@ -174,16 +184,21 @@ class TestApplyDelta:
         assert bid_dict[48] == 5
 
     def test_apply_single_delta_no_remove(self):
-        """Apply single delta should remove level when size is 0."""
+        """Apply single delta should remove NO level when size is 0.
+
+        NO bid 48 -> YES ask 52, NO bid 47 -> YES ask 53.
+        Removing NO @ 48c should remove YES ask @ 52c.
+        """
         existing = Orderbook(
             ticker="TEST",
             timestamp=datetime.utcnow(),
             yes_bids=[[50, 10]],
             yes_asks=[[52, 10], [53, 5]],
+            no_bids_raw=[[48, 10], [47, 5]],  # NO 48->YES 52, NO 47->YES 53
         )
 
-        # Remove no @ 52c
-        delta = {"side": "no", "price_dollars": "0.5200", "delta_fp": "0.00"}
+        # Remove NO bid @ 48c (which is YES ask @ 52c)
+        delta = {"side": "no", "price_dollars": "0.4800", "delta_fp": "0.00"}
         result = KalshiWSClient._apply_single_delta(existing, delta)
         ask_dict = {p: s for p, s in result.yes_asks}
         assert 52 not in ask_dict

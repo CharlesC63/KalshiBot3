@@ -49,13 +49,21 @@ def _make_orderbook(
     best_bid: Optional[int] = None,
     best_ask: Optional[int] = None,
 ) -> Orderbook:
-    bid = best_bid if best_bid is not None else mid - 2
-    ask = best_ask if best_ask is not None else mid + 2
+    """Create a test orderbook.
+
+    best_bid/best_ask are in YES-price space.
+    yes_asks are YES-space ask prices (converted from NO bids).
+    no_bids_raw stores the raw NO bids for delta application.
+    """
+    bid = best_bid if best_bid is not None else mid - 1
+    ask = best_ask if best_ask is not None else mid + 1
+    no_bid = 100 - ask  # NO bid that corresponds to this YES ask
     return Orderbook(
         ticker="KXTEMP-26APR16-B75.5",
         timestamp="2026-04-16T12:00:00Z",
         yes_bids=[[bid, 10]],
         yes_asks=[[ask, 10]],
+        no_bids_raw=[[no_bid, 10]],
     )
 
 
