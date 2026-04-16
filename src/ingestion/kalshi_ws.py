@@ -103,7 +103,7 @@ class KalshiWSClient:
         try:
             self._ws = await websockets.connect(
                 settings.KALSHI_WS_URL,
-                additional_headers=auth_headers,
+                extra_headers=auth_headers,
                 ping_interval=30,
                 ping_timeout=10,
                 close_timeout=5,
