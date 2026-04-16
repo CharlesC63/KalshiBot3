@@ -11,8 +11,8 @@ WorkingDirectory=/home/ubuntu/KalshiBot3
 ExecStart=/home/ubuntu/KalshiBot3/.venv/bin/python scripts/run_bot.py --no-dry-run
 Restart=always
 RestartSec=10
-StartLimitIntervalSec=300
-StartLimitBurst=5
+StartLimitIntervalSec=600
+StartLimitBurst=10
 
 # Graceful shutdown — send SIGTERM, wait 30s, then SIGKILL
 KillSignal=SIGTERM
@@ -21,8 +21,8 @@ TimeoutStopSec=30
 # Environment
 EnvironmentFile=/home/ubuntu/KalshiBot3/.env
 
-# Watchdog — systemd kills process if no heartbeat in 120s
-WatchdogSec=600
+# Watchdog disabled — bot is long-running async loop, no heartbeat implemented
+# WatchdogSec=600
 
 # Resource limits
 MemoryMax=1536M

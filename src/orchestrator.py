@@ -33,6 +33,7 @@ SCHEDULED TASKS:
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -223,6 +224,13 @@ class KalshiBotOrchestrator:
         self._last_nws_fetch: Optional[datetime] = None
         self._last_emos_refit: Optional[datetime] = None
 
+        # Order safety guards
+        self._startup_time: float = 0.0  # set in run()
+        self._last_order_time: dict[str, float] = {}  # ticker -> monotonic time
+        self._pending_tickers: set[str] = set()  # tickers with resting orders
+        self._ORDER_COOLDOWN_SECS = 120  # min seconds between orders on same ticker
+        self._STARTUP_WARMUP_SECS = 30   # wait for WS snapshots before trading
+
         # Cached forecasts per (station, target)
         self._forecasts: dict[tuple[str, str], CalibratedForecast] = {}
 
@@ -267,7 +275,9 @@ class KalshiBotOrchestrator:
             asyncio.create_task(self._rest_orderbook_bootstrap()),
         ]
 
-        logger.info("All periodic tasks scheduled. Entering main loop.")
+        # Mark startup time so we wait for WS snapshots before trading
+        self._startup_time = time.monotonic()
+        logger.info(f"All periodic tasks scheduled. Warming up for {self._STARTUP_WARMUP_SECS}s before trading.")
 
         try:
             # Wait for shutdown signal
@@ -322,6 +332,23 @@ class KalshiBotOrchestrator:
         # Guard: skip if orderbook has no liquidity (mid_price == 0 or None)
         if not orderbook.mid_price or orderbook.mid_price <= 0:
             logger.debug(f"Orderbook empty for {ticker} (mid_price={orderbook.mid_price}), skipping")
+            ctx.state = MarketState.MONITORING
+            return
+
+        # Guard: startup warmup — wait for all WS snapshots before trading
+        if self._startup_time and (time.monotonic() - self._startup_time) < self._STARTUP_WARMUP_SECS:
+            ctx.state = MarketState.MONITORING
+            return
+
+        # Guard: per-ticker cooldown — don't spam orders on the same market
+        now_mono = time.monotonic()
+        last_order = self._last_order_time.get(ticker, 0)
+        if (now_mono - last_order) < self._ORDER_COOLDOWN_SECS:
+            ctx.state = MarketState.MONITORING
+            return
+
+        # Guard: skip if we already have a resting order on this ticker
+        if ticker in self._pending_tickers:
             ctx.state = MarketState.MONITORING
             return
 
@@ -733,6 +760,11 @@ class KalshiBotOrchestrator:
             f"x{order.contracts} @ {order.price_cents}c "
             f"(edge: {order.expected_edge_cents:.1f}c)"
         )
+
+        # Track cooldown and pending orders
+        self._last_order_time[order.ticker] = time.monotonic()
+        if result.status == "resting":
+            self._pending_tickers.add(order.ticker)
 
         self.trades_today.append({
             "ticker": order.ticker,
