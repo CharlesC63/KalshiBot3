@@ -752,11 +752,17 @@ class KalshiBotOrchestrator:
 
     @staticmethod
     def _ticker_to_station(ticker: str) -> str:
-        """Extract station ICAO from a Kalshi ticker."""
+        """Extract station ICAO from a Kalshi ticker.
+
+        Handles both raw prefix (HIGHNY-...) and KX-prefixed (KXHIGHNY-...)
+        ticker formats.
+        """
         from src.settlement.intelligence import TICKER_PREFIX_TO_ICAO
         upper = ticker.upper()
+        # Strip KX prefix if present for matching
+        check = upper[2:] if upper.startswith("KX") else upper
         for prefix, icao in TICKER_PREFIX_TO_ICAO.items():
-            if upper.startswith(prefix):
+            if check.startswith(prefix):
                 return icao
         return ""
 

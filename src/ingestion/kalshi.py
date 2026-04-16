@@ -718,11 +718,15 @@ def discover_markets_for_stations(
     all_markets = discover_active_markets(series_prefixes=prefixes_to_query)
 
     # Group markets by station using ticker prefix matching
+    # Kalshi tickers may have KX prefix: KXHIGHNY-26APR16-T85
     result: dict[str, list[KalshiMarket]] = {s: [] for s in stations}
     for market in all_markets:
         ticker_upper = market.ticker.upper()
         for prefix, icao in TICKER_PREFIX_TO_ICAO.items():
-            if icao in stations and ticker_upper.startswith(prefix):
+            if icao in stations and (
+                ticker_upper.startswith(prefix)
+                or ticker_upper.startswith(f"KX{prefix}")
+            ):
                 result[icao].append(market)
                 break
 

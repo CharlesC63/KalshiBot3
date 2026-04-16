@@ -22,7 +22,7 @@ TimeoutStopSec=30
 EnvironmentFile=/home/ubuntu/KalshiBot3/.env
 
 # Watchdog — systemd kills process if no heartbeat in 120s
-WatchdogSec=120
+WatchdogSec=600
 
 # Resource limits
 MemoryMax=1536M

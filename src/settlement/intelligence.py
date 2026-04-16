@@ -604,19 +604,27 @@ class SettlementIntelligence:
         target_date_parsed = None
 
         # --- Parse from ticker first (more reliable) ---
-        # Pattern: HIGH{CITY}-{DATE}-T{THRESHOLD} or LOW{CITY}-{DATE}-T{THRESHOLD}
+        # Pattern: [KX]HIGH{CITY}-{DATE}-T{THRESHOLD} or B{MIDPOINT}
+        # Examples: KXHIGHNY-26APR16-T91, HIGHNY-26APR16-T85, KXHIGHNY-26APR16-B88.5
         ticker_match = re.match(
-            r"(HIGH|LOW)(\w+)-(\d{2}[A-Z]{3}\d{2}|\d{8})-T(\d+)",
+            r"(?:KX)?(HIGH|LOW)(\w+)-(\d{2}[A-Z]{3}\d{2}|\d{8})-([TB])(\d+(?:\.\d+)?)",
             ticker,
         )
         if ticker_match:
             hl = ticker_match.group(1)
             city_code = ticker_match.group(2)
             date_str = ticker_match.group(3)
-            threshold_str = ticker_match.group(4)
+            strike_type = ticker_match.group(4)  # T for threshold, B for bracket
+            threshold_str = ticker_match.group(5)
 
             market_type = "high_temp" if hl == "HIGH" else "low_temp"
-            comparison = ComparisonType.ABOVE if hl == "HIGH" else ComparisonType.BELOW
+            if strike_type == "B":
+                # Bracket market: B88.5 means range around 88.5
+                comparison = ComparisonType.RANGE
+            elif hl == "HIGH":
+                comparison = ComparisonType.ABOVE
+            else:
+                comparison = ComparisonType.BELOW
             threshold_f = float(threshold_str)
 
             # Resolve station from ticker prefix
