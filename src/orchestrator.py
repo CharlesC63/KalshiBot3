@@ -163,6 +163,7 @@ class MarketContext:
         last_settlement_prob: Most recent settlement probability.
         position: Current open position, if any.
         entry_time: When the position was opened.
+        entry_edge: Edge at time of entry (fraction, e.g. 0.05 = 5c).
         last_analysis_time: Last time we ran the decision pipeline.
     """
     ticker: str
@@ -174,6 +175,7 @@ class MarketContext:
     last_settlement_prob: Optional[SettlementProbability] = None
     position: Optional[Position] = None
     entry_time: Optional[datetime] = None
+    entry_edge: Optional[float] = None
     last_analysis_time: Optional[datetime] = None
 
 
@@ -356,6 +358,18 @@ class KalshiBotOrchestrator:
         ctx.last_orderbook = orderbook
         ctx.state = MarketState.ANALYZING
         ctx.last_analysis_time = datetime.utcnow()
+
+        # Match live position to this market context
+        matched_pos = next((p for p in self.positions if p.ticker == ticker), None)
+        if matched_pos and not ctx.position:
+            ctx.position = matched_pos
+            if not ctx.entry_time:
+                ctx.entry_time = datetime.utcnow()
+        elif not matched_pos and ctx.position:
+            # Position was closed externally (settlement, manual cancel)
+            ctx.position = None
+            ctx.entry_time = None
+            ctx.entry_edge = None
 
         station = ctx.station
         if not station:
@@ -581,10 +595,14 @@ class KalshiBotOrchestrator:
                                     ticker=ticker,
                                 )
 
+                                # Track entry edge for profit-taking exit logic
+                                ctx.entry_edge = abs(p_adjusted - market_price_yes)
+                                ctx.entry_time = datetime.utcnow()
+
                                 logger.info(
                                     f"TRADE: {ticker} {order.side} x{order.contracts} "
                                     f"@ {order.price_cents}c conviction={conviction.total_score:.0f} "
-                                    f"edge={kelly_result.edge_cents:.1f}c"
+                                    f"edge={kelly_result.edge_cents:.1f}c entry_edge={ctx.entry_edge:.3f}"
                                 )
 
                                 if PROM_AVAILABLE:
@@ -756,6 +774,17 @@ class KalshiBotOrchestrator:
             p_yes = ctx.last_settlement_prob.p_yes
             market_mid = ctx.last_orderbook.mid_price / 100.0 if ctx.last_orderbook else 0.5
             remaining_edge = abs(p_yes - market_mid)
+
+            # Condition 1a: Majority of edge captured (>70% of entry edge)
+            if ctx.entry_edge and ctx.entry_edge > 0 and remaining_edge < ctx.entry_edge * 0.30:
+                captured_pct = (1 - remaining_edge / ctx.entry_edge) * 100
+                return ExitDecision(
+                    should_exit=True,
+                    reason=f"Captured {captured_pct:.0f}% of edge (entry={ctx.entry_edge:.3f}, remaining={remaining_edge:.3f}). Taking profit.",
+                    exit_price_cents=int(market_mid * 100),
+                )
+
+            # Condition 1b: Edge fully compressed (<1c remaining)
             if remaining_edge < 0.01:
                 return ExitDecision(
                     should_exit=True,
@@ -957,16 +986,47 @@ class KalshiBotOrchestrator:
         })
 
     async def _execute_exit(self, ctx: MarketContext, decision: ExitDecision) -> None:
-        """Execute an exit from an open position."""
+        """Execute an exit from an open position by sending a sell order."""
         if not ctx.position:
             return
+
+        position = ctx.position
         logger.info(
-            f"EXIT: {ctx.ticker} — {decision.reason}"
+            f"EXIT: {ctx.ticker} — {decision.reason} "
+            f"(side={position.side} contracts={position.contracts})"
         )
+
         if not self.dry_run:
-            # In production, would send sell order
-            pass
+            # Determine exit price: use decision price, else best bid/ask from orderbook
+            exit_price = decision.exit_price_cents
+            if exit_price is None and ctx.last_orderbook:
+                if position.side.lower() == "yes":
+                    exit_price = ctx.last_orderbook.best_bid
+                else:
+                    # For NO side, sell at complement of best ask
+                    exit_price = (100 - ctx.last_orderbook.best_ask) if ctx.last_orderbook.best_ask else None
+
+            if exit_price and exit_price > 0:
+                result = self.executor.sell_position(
+                    ticker=position.ticker,
+                    side=position.side,
+                    contracts=position.contracts,
+                    limit_price_cents=exit_price,
+                )
+                logger.info(
+                    f"EXIT ORDER: {result.status} — SELL {position.side.upper()} "
+                    f"{position.contracts}x {position.ticker} @ {exit_price}c"
+                )
+                if result.status == "error":
+                    logger.error(f"EXIT FAILED: {result.error}")
+                    return  # Don't clear position if sell order failed
+            else:
+                logger.warning(f"EXIT SKIPPED: No valid exit price for {position.ticker}")
+                return  # Don't clear position if we couldn't determine price
+
         ctx.position = None
+        ctx.entry_time = None
+        ctx.entry_edge = None
         ctx.state = MarketState.IDLE
 
     @staticmethod

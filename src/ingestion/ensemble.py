@@ -238,12 +238,11 @@ def fetch_ensemble(
         logger.warning(f"HRRR fetch failed for {station_icao}: {e}")
 
     # --- NBM (National Blend of Models) ---
-    # NOTE: Open-Meteo removed/renamed the "nbm_conus" model (gives 400 error).
-    # We try nbm_conus first, then fall back to gfs_seamless for the NWS baseline.
+    # Open-Meteo renamed nbm_conus -> ncep_nbm_conus. Use the correct name.
     nbm_max = pd.Series(dtype=float)
     nbm_min = pd.Series(dtype=float)
     logger.debug(f"Fetching NBM for {station_icao}")
-    _nbm_models_to_try = ["nbm_conus", "gfs_seamless"]
+    _nbm_models_to_try = ["ncep_nbm_conus", "gfs_seamless"]
     for nbm_model in _nbm_models_to_try:
         try:
             nbm_params = {
@@ -274,7 +273,7 @@ def fetch_ensemble(
                     _celsius_to_fahrenheit(daily.Variables(1).ValuesAsNumpy()),
                     index=dates.date,
                 )
-                if nbm_model != "nbm_conus":
+                if nbm_model != "ncep_nbm_conus":
                     logger.info(f"NBM fetch for {station_icao} fell back to {nbm_model}")
                 break  # success
         except Exception as e:

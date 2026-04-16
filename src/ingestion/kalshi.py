@@ -480,6 +480,7 @@ def place_order(
     price_cents: int,
     contracts: int,
     order_type: str = "limit",
+    action: str = "buy",
 ) -> OrderResponse:
     """Place an order on Kalshi.
 
@@ -493,13 +494,17 @@ def place_order(
         price_cents: Price in cents (1-99).
         contracts: Number of contracts.
         order_type: "limit" (default) or "market".
+        action: "buy" (default) or "sell".
 
     Returns:
         OrderResponse with order details and status.
     """
+    if action not in ("buy", "sell"):
+        raise ValueError(f"action must be 'buy' or 'sell', got '{action}'")
+
     if settings.DRY_RUN:
         logger.info(
-            f"[DRY RUN] Would place order: {side.upper()} {contracts}x "
+            f"[DRY RUN] Would place order: {action.upper()} {side.upper()} {contracts}x "
             f"{ticker} @ {price_cents}¢ ({order_type})"
         )
         return OrderResponse(
@@ -514,7 +519,7 @@ def place_order(
 
     body = {
         "ticker": ticker,
-        "action": "buy",
+        "action": action,
         "side": side,
         "type": order_type,
         "count": contracts,
@@ -530,7 +535,7 @@ def place_order(
     order = data.get("order", data)
 
     logger.info(
-        f"Order placed: {side.upper()} {contracts}x {ticker} @ {price_cents}¢ "
+        f"Order placed: {action.upper()} {side.upper()} {contracts}x {ticker} @ {price_cents}¢ "
         f"-> {order.get('status', 'unknown')}"
     )
 

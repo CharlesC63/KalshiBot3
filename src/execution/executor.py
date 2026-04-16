@@ -134,6 +134,81 @@ class KalshiExecutor:
                 error=str(e),
             )
 
+    def sell_position(
+        self,
+        ticker: str,
+        side: str,
+        contracts: int,
+        limit_price_cents: int,
+        expiration_seconds: int = 60,
+    ) -> OrderResult:
+        """Sell (exit) an existing position.
+
+        Args:
+            ticker: Market ticker.
+            side: "yes" or "no" — the side we are selling.
+            contracts: Number of contracts to sell.
+            limit_price_cents: Limit price in cents (1-99).
+            expiration_seconds: Order TTL in seconds (default 60).
+
+        Returns:
+            OrderResult with execution details.
+        """
+        if contracts <= 0:
+            return OrderResult(
+                ticker=ticker,
+                side=side,
+                contracts=0,
+                price_cents=limit_price_cents,
+                status="error",
+                error="contracts must be > 0",
+            )
+
+        if self.dry_run:
+            order_id = f"dry_run_sell_{int(time.time())}"
+            logger.info(
+                f"[DRY RUN] Would sell: {side.upper()} {contracts}x "
+                f"{ticker} @ {limit_price_cents}c (expires {expiration_seconds}s)"
+            )
+            return OrderResult(
+                order_id=order_id,
+                ticker=ticker,
+                side=side,
+                contracts=contracts,
+                price_cents=limit_price_cents,
+                status="dry_run",
+                is_dry_run=True,
+            )
+
+        try:
+            response: OrderResponse = place_order(
+                ticker=ticker,
+                side=side,
+                price_cents=limit_price_cents,
+                contracts=contracts,
+                order_type="limit",
+                action="sell",
+            )
+            return OrderResult(
+                order_id=response.order_id,
+                ticker=ticker,
+                side=side,
+                contracts=response.contracts,
+                price_cents=response.price_cents,
+                status=response.status,
+                is_dry_run=response.is_dry_run,
+            )
+        except Exception as e:
+            logger.error(f"Sell order failed: {e}")
+            return OrderResult(
+                ticker=ticker,
+                side=side,
+                contracts=contracts,
+                price_cents=limit_price_cents,
+                status="error",
+                error=str(e),
+            )
+
     def cancel_order(self, order_id: str) -> bool:
         """Cancel a resting order.
 

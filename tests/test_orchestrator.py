@@ -245,3 +245,315 @@ class TestExitSignals:
         market = KalshiMarket(ticker="KXTEMP-B75", title="Test", status="open")
         result = orch.compute_exit_signal(position, market)
         assert result.should_exit is False
+
+    def test_profit_taking_triggers_when_70pct_edge_captured(self):
+        """Should exit when >70% of entry edge has been captured."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+
+        from src.orchestrator import MarketContext
+        from src.settlement.intelligence import SettlementProbability
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)
+        # Entry edge was 0.10 (10c), remaining edge is 0.02 (2c) → 80% captured
+        ctx.entry_edge = 0.10
+        ctx.last_settlement_prob = SettlementProbability(
+            p_yes=0.52,  # close to market mid of 0.50 → remaining edge is ~0.02
+            p_yes_raw=0.52,
+        )
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            avg_price_cents=40,
+            unrealized_pnl_cents=50,
+        )
+
+        market = KalshiMarket(ticker="KXTEMP-B75", title="Test", status="open")
+        result = orch.compute_exit_signal(position, market)
+        assert result.should_exit is True
+        assert "captured" in result.reason.lower()
+
+    def test_profit_taking_does_not_trigger_when_edge_not_captured(self):
+        """Should NOT exit when <70% of entry edge has been captured."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+
+        from src.orchestrator import MarketContext
+        from src.settlement.intelligence import SettlementProbability
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)
+        # Entry edge was 0.10 (10c), remaining edge is 0.06 (6c) → only 40% captured
+        ctx.entry_edge = 0.10
+        ctx.last_settlement_prob = SettlementProbability(
+            p_yes=0.56,  # remaining edge = |0.56 - 0.50| = 0.06
+            p_yes_raw=0.56,
+        )
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            avg_price_cents=40,
+            unrealized_pnl_cents=30,
+        )
+
+        market = KalshiMarket(ticker="KXTEMP-B75", title="Test", status="open")
+        result = orch.compute_exit_signal(position, market)
+        # Should not exit on profit-taking since only 40% captured
+        assert result.should_exit is False
+
+    def test_profit_taking_skipped_without_entry_edge(self):
+        """Profit-taking should be skipped when entry_edge is not set."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+
+        from src.orchestrator import MarketContext
+        from src.settlement.intelligence import SettlementProbability
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)
+        ctx.entry_edge = None  # not set
+        ctx.last_settlement_prob = SettlementProbability(
+            p_yes=0.52,  # remaining edge ~2c
+            p_yes_raw=0.52,
+        )
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            avg_price_cents=40,
+            unrealized_pnl_cents=50,
+        )
+
+        market = KalshiMarket(ticker="KXTEMP-B75", title="Test", status="open")
+        result = orch.compute_exit_signal(position, market)
+        # Should not trigger profit-taking (no entry_edge), and edge >1c so no compression exit
+        assert result.should_exit is False
+
+
+# ============================================================
+# Execute Exit
+# ============================================================
+
+
+class TestExecuteExit:
+    """Tests for _execute_exit() actually sending sell orders."""
+
+    @pytest.mark.asyncio
+    async def test_execute_exit_sends_sell_order_yes(self):
+        """_execute_exit should call executor.sell_position for YES positions."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=False)
+
+        from src.orchestrator import MarketContext
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)
+        ctx.position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            avg_price_cents=45,
+        )
+        ctx.entry_time = datetime.utcnow()
+        ctx.entry_edge = 0.08
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        decision = ExitDecision(
+            should_exit=True,
+            reason="Test exit",
+            exit_price_cents=52,
+        )
+
+        # Mock the executor to verify sell is called
+        orch.executor.sell_position = MagicMock(
+            return_value=MagicMock(status="resting", error="")
+        )
+
+        await orch._execute_exit(ctx, decision)
+
+        # Verify sell was called with correct args
+        orch.executor.sell_position.assert_called_once_with(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            limit_price_cents=52,
+        )
+        # Position should be cleared
+        assert ctx.position is None
+        assert ctx.entry_time is None
+        assert ctx.entry_edge is None
+        assert ctx.state == MarketState.IDLE
+
+    @pytest.mark.asyncio
+    async def test_execute_exit_uses_orderbook_bid_when_no_exit_price(self):
+        """Should use best_bid from orderbook when exit_price_cents is None."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=False)
+
+        from src.orchestrator import MarketContext
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)  # best_bid=49
+        ctx.position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=3,
+            avg_price_cents=45,
+        )
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        decision = ExitDecision(
+            should_exit=True,
+            reason="Edge compressed",
+            exit_price_cents=None,  # No explicit price
+        )
+
+        orch.executor.sell_position = MagicMock(
+            return_value=MagicMock(status="resting", error="")
+        )
+
+        await orch._execute_exit(ctx, decision)
+
+        # Should use best_bid (49) for YES side
+        orch.executor.sell_position.assert_called_once_with(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=3,
+            limit_price_cents=49,
+        )
+
+    @pytest.mark.asyncio
+    async def test_execute_exit_no_position_is_noop(self):
+        """Should do nothing if ctx.position is None."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+
+        from src.orchestrator import MarketContext
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.position = None
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        decision = ExitDecision(should_exit=True, reason="Test")
+
+        orch.executor.sell_position = MagicMock()
+        await orch._execute_exit(ctx, decision)
+
+        orch.executor.sell_position.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_execute_exit_dry_run_clears_position(self):
+        """In dry_run mode, position should be cleared without API call."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+        orch.dry_run = True
+
+        from src.orchestrator import MarketContext
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.position = Position(
+            ticker="KXTEMP-B75",
+            side="no",
+            contracts=5,
+            avg_price_cents=60,
+        )
+        ctx.entry_edge = 0.05
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        decision = ExitDecision(
+            should_exit=True,
+            reason="Test dry run exit",
+            exit_price_cents=55,
+        )
+
+        await orch._execute_exit(ctx, decision)
+
+        # Position should be cleared even in dry run
+        assert ctx.position is None
+        assert ctx.entry_edge is None
+
+    @pytest.mark.asyncio
+    async def test_execute_exit_keeps_position_on_sell_error(self):
+        """Should NOT clear position if sell order returns error."""
+        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=False)
+
+        from src.orchestrator import MarketContext
+
+        ctx = MarketContext(ticker="KXTEMP-B75", station="KJFK")
+        ctx.last_orderbook = _make_orderbook(mid=50)
+        ctx.position = Position(
+            ticker="KXTEMP-B75",
+            side="yes",
+            contracts=5,
+            avg_price_cents=45,
+        )
+        orch.market_contexts["KXTEMP-B75"] = ctx
+
+        decision = ExitDecision(
+            should_exit=True,
+            reason="Test error",
+            exit_price_cents=52,
+        )
+
+        orch.executor.sell_position = MagicMock(
+            return_value=MagicMock(status="error", error="API timeout")
+        )
+
+        await orch._execute_exit(ctx, decision)
+
+        # Position should NOT be cleared because sell failed
+        assert ctx.position is not None
+
+
+# ============================================================
+# Place Order Action Parameter
+# ============================================================
+
+
+class TestPlaceOrderAction:
+    """Tests for the action parameter on place_order()."""
+
+    def test_place_order_sell_action_dry_run(self):
+        """place_order with action='sell' should work in dry run."""
+        from src.ingestion.kalshi import place_order
+
+        with patch("src.ingestion.kalshi.settings") as mock_settings:
+            mock_settings.DRY_RUN = True
+            result = place_order(
+                ticker="HIGHNY-26APR16-T85",
+                side="yes",
+                price_cents=55,
+                contracts=5,
+                action="sell",
+            )
+        assert result.status == "dry_run"
+        assert result.is_dry_run is True
+
+    def test_place_order_invalid_action_raises(self):
+        """place_order with invalid action should raise ValueError."""
+        from src.ingestion.kalshi import place_order
+
+        with pytest.raises(ValueError, match="action must be"):
+            place_order(
+                ticker="HIGHNY-T85",
+                side="yes",
+                price_cents=55,
+                contracts=5,
+                action="hold",
+            )
+
+    def test_place_order_buy_action_default(self):
+        """place_order should default to action='buy'."""
+        from src.ingestion.kalshi import place_order
+
+        with patch("src.ingestion.kalshi.settings") as mock_settings:
+            mock_settings.DRY_RUN = True
+            result = place_order(
+                ticker="HIGHNY-26APR16-T85",
+                side="yes",
+                price_cents=42,
+                contracts=3,
+            )
+        assert result.status == "dry_run"

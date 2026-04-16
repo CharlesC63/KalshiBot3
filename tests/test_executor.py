@@ -100,3 +100,62 @@ class TestExecutorDryRun:
         )
         assert result.status == "dry_run"
         assert result.contracts == 3
+
+
+class TestSellPositionDryRun:
+    """Verify sell_position in dry_run mode."""
+
+    def test_sell_yes_dry_run(self):
+        """sell_position should return dry_run status for YES side."""
+        executor = KalshiExecutor(dry_run=True)
+        result = executor.sell_position(
+            ticker="HIGHNY-26APR16-T85",
+            side="yes",
+            contracts=5,
+            limit_price_cents=55,
+        )
+        assert isinstance(result, OrderResult)
+        assert result.status == "dry_run"
+        assert result.is_dry_run is True
+        assert result.ticker == "HIGHNY-26APR16-T85"
+        assert result.side == "yes"
+        assert result.contracts == 5
+        assert result.price_cents == 55
+        assert result.order_id.startswith("dry_run_sell_")
+
+    def test_sell_no_dry_run(self):
+        """sell_position should work for NO side in dry run."""
+        executor = KalshiExecutor(dry_run=True)
+        result = executor.sell_position(
+            ticker="HIGHCHI-26APR16-T80",
+            side="no",
+            contracts=10,
+            limit_price_cents=40,
+        )
+        assert result.status == "dry_run"
+        assert result.side == "no"
+        assert result.contracts == 10
+        assert result.price_cents == 40
+
+    def test_sell_zero_contracts_returns_error(self):
+        """Selling 0 contracts should return error."""
+        executor = KalshiExecutor(dry_run=True)
+        result = executor.sell_position(
+            ticker="HIGHNY-T85",
+            side="yes",
+            contracts=0,
+            limit_price_cents=42,
+        )
+        assert result.status == "error"
+        assert "contracts must be > 0" in result.error
+
+    def test_sell_negative_contracts_returns_error(self):
+        """Selling negative contracts should return error."""
+        executor = KalshiExecutor(dry_run=True)
+        result = executor.sell_position(
+            ticker="HIGHNY-T85",
+            side="yes",
+            contracts=-3,
+            limit_price_cents=42,
+        )
+        assert result.status == "error"
