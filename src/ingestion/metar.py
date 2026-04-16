@@ -144,9 +144,15 @@ def _fetch_from_awc(station_icao: str, hours_back: int) -> list[MetarObs]:
                 if temp_c is None:
                     continue
 
-                obs_time = datetime.fromisoformat(
-                    entry["obsTime"].replace("Z", "+00:00")
-                )
+                raw_time = entry["obsTime"]
+                if isinstance(raw_time, (int, float)):
+                    obs_time = datetime.fromtimestamp(
+                        raw_time, tz=timezone.utc
+                    )
+                else:
+                    obs_time = datetime.fromisoformat(
+                        str(raw_time).replace("Z", "+00:00")
+                    )
 
                 observations.append(
                     MetarObs(
@@ -163,7 +169,7 @@ def _fetch_from_awc(station_icao: str, hours_back: int) -> list[MetarObs]:
                         visibility_sm=entry.get("visib"),
                     )
                 )
-            except (KeyError, ValueError, TypeError) as e:
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
                 logger.debug(f"Skipping malformed METAR entry: {e}")
                 continue
 
