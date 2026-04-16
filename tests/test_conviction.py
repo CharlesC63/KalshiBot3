@@ -28,11 +28,11 @@ class TestConvictionConstants:
     """Verify that constants match the implementation plan."""
 
     def test_min_conviction(self):
-        assert MIN_CONVICTION == 70
+        assert MIN_CONVICTION == 60  # Cold-start tuned
 
     def test_city_overrides(self):
-        assert CITY_OVERRIDES["NY"] == 85
-        assert CITY_OVERRIDES["MIA"] == 85
+        assert CITY_OVERRIDES["NY"] == 75  # Cold-start tuned
+        assert CITY_OVERRIDES["MIA"] == 75  # Cold-start tuned
 
     def test_taker_fee(self):
         assert KALSHI_TAKER_FEE == 0.07
@@ -170,7 +170,7 @@ class TestConvictionScorerCityOverrides:
             city="NY",
             side="YES",
         )
-        assert result.min_conviction_for_city == 85
+        assert result.min_conviction_for_city == 75
 
     def test_mia_requires_85(self):
         scorer = ConvictionScorer()
@@ -181,7 +181,7 @@ class TestConvictionScorerCityOverrides:
             city="MIA",
             side="YES",
         )
-        assert result.min_conviction_for_city == 85
+        assert result.min_conviction_for_city == 75
 
     def test_chi_uses_default_70(self):
         scorer = ConvictionScorer()
@@ -192,7 +192,7 @@ class TestConvictionScorerCityOverrides:
             city="CHI",
             side="YES",
         )
-        assert result.min_conviction_for_city == 70
+        assert result.min_conviction_for_city == 60
 
     def test_moderate_score_passes_chi_fails_ny(self):
         """A score of 75 passes CHI (min=70) but fails NY (min=85)."""

@@ -3,14 +3,17 @@
 Adapted from KalshiBot 2.0's 5-factor scorer for 3.0's CombinedEdge system.
 
 Five weighted factors:
-  - Model edge (40%): Raw edge magnitude from CombinedEdge
+  - Model edge (50%): Raw edge magnitude — primary driver
   - Signal agreement (20%): CombinedEdge confidence (how many signals agree)
   - Time-of-day alignment (10%): Optimal trading windows per city
   - Data quality (15%): Forecast freshness, ensemble spread, EMOS CRPS
-  - Historical win rate (15%): Per-city win rate from trade history
+  - Historical win rate (5%): Per-city win rate from trade history (low weight
+    until sufficient trade history accumulates)
 
-MIN_CONVICTION = 70 (from 2.0), with city overrides:
-  NYC, MIA = 85 (volatile coastal cities, higher bar)
+MIN_CONVICTION = 60 (cold-start tuned), with city overrides:
+  NYC, MIA = 75 (volatile coastal cities, higher bar)
+
+Thresholds should be raised once 50+ trades of history exist per city.
 """
 
 from __future__ import annotations
@@ -22,18 +25,19 @@ from loguru import logger
 
 # --- Constants ---
 
-MIN_CONVICTION = 70
+MIN_CONVICTION = 60
 CITY_OVERRIDES: dict[str, int] = {
-    "NY": 85,
-    "MIA": 85,
+    "NY": 75,
+    "MIA": 75,
 }
 
-# Weight factors
-WEIGHT_MODEL_EDGE = 0.40
+# Weight factors — model edge is primary driver; historical WR is low-weight
+# until sufficient trade history accumulates (raise to 0.15 after 50+ trades)
+WEIGHT_MODEL_EDGE = 0.50
 WEIGHT_SIGNAL_AGREEMENT = 0.20
 WEIGHT_TIME_OF_DAY = 0.10
 WEIGHT_DATA_QUALITY = 0.15
-WEIGHT_HISTORICAL_WR = 0.15
+WEIGHT_HISTORICAL_WR = 0.05
 
 # Fee-adjusted edge gate
 KALSHI_TAKER_FEE = 0.07
@@ -130,11 +134,11 @@ class ConvictionScorer:
             forecast_age_minutes=forecast_age_minutes,
         )
 
-        # 5. Historical Win Rate Score (0-100, weight 15%)
+        # 5. Historical Win Rate Score (0-100, weight 5%)
         if historical_win_rate is not None:
             wr_score = historical_win_rate * 100.0
         else:
-            wr_score = 50.0  # Neutral if no data
+            wr_score = 65.0  # Slight optimism if no data (cold-start)
 
         # Weighted total
         total = (
