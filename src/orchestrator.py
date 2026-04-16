@@ -1124,8 +1124,10 @@ class KalshiBotOrchestrator:
     async def _on_ws_trade(self, data: dict) -> None:
         """Handle trade events from WebSocket."""
         ticker = data.get("market_ticker", "")
-        price = data.get("yes_price", 0)
-        count = data.get("count", 0)
+        price_raw = data.get("yes_price_dollars", data.get("yes_price", 0))
+        price = int(round(float(price_raw) * 100)) if isinstance(price_raw, str) else price_raw
+        count_raw = data.get("count_fp", data.get("count", 0))
+        count = int(round(float(count_raw))) if isinstance(count_raw, str) else count_raw
         logger.debug(f"WS trade: {ticker} {count}x @ {price}c")
 
     async def _on_ws_fill(self, data: dict) -> None:

@@ -437,8 +437,8 @@ def get_trades(ticker: str, limit: int = 100) -> list[Trade]:
         trades.append(
             Trade(
                 ticker=ticker,
-                price_cents=t.get("yes_price", 0),
-                count=t.get("count", 0),
+                price_cents=int(round(float(t.get("yes_price_dollars", "0")) * 100)),
+                count=int(round(float(t.get("count_fp", "0")))),
                 side="yes" if t.get("taker_side") == "yes" else "no",
                 created_time=created,
             )
@@ -521,7 +521,8 @@ def place_order(
         "client_order_id": str(uuid.uuid4()),
     }
     if order_type == "limit":
-        body["yes_price" if side == "yes" else "no_price"] = price_cents
+        price_dollars = f"{price_cents / 100:.2f}"
+        body["yes_price_dollars" if side == "yes" else "no_price_dollars"] = price_dollars
 
     logger.info(f"Submitting order: {body}")
 
@@ -576,18 +577,23 @@ def get_positions() -> list[Position]:
 
     positions = []
     for p in data.get("market_positions", []):
-        contracts = p.get("position", 0)
+        position_fp_val = float(p.get("position_fp", "0"))
+        contracts = abs(round(position_fp_val))
         if contracts == 0:
             continue
 
-        side = "yes" if contracts > 0 else "no"
+        side = "yes" if position_fp_val > 0 else "no"
+        total_traded = float(p.get("total_traded_dollars", "0"))
+        avg_price_cents = (
+            round(total_traded / contracts * 100, 2) if contracts > 0 else 0.0
+        )
         positions.append(
             Position(
                 ticker=p.get("ticker", ""),
                 side=side,
-                contracts=abs(contracts),
-                avg_price_cents=p.get("average_price", 0),
-                market_price_cents=p.get("market_price", 0),
+                contracts=contracts,
+                avg_price_cents=avg_price_cents,
+                market_price_cents=0.0,
             )
         )
 
