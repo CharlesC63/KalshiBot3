@@ -76,6 +76,22 @@ def setup_logging(level: str) -> None:
     )
 
 
+def load_stations(station_filter: str | None = None) -> list[str]:
+    """Load station ICAO codes from config YAML."""
+    import yaml
+
+    config_path = Path(__file__).resolve().parent.parent / "config" / "stations.yaml"
+    with open(config_path) as f:
+        data = yaml.safe_load(f)
+
+    stations = list(data["stations"].keys())
+    if station_filter:
+        codes = [s.strip().upper() for s in station_filter.split(",")]
+        stations = [s for s in stations if s in codes]
+
+    return stations
+
+
 def main() -> None:
     args = parse_args()
 
@@ -84,12 +100,15 @@ def main() -> None:
 
     setup_logging(log_level)
 
+    # Ensure logs directory exists
+    Path("logs").mkdir(exist_ok=True)
+
     logger.info("=" * 60)
     logger.info("KalshiBot 3.0 Starting")
     logger.info(f"  Mode: {'DRY RUN (paper trading)' if dry_run else 'LIVE TRADING'}")
     logger.info(f"  Log level: {log_level}")
     logger.info(f"  Kelly fraction: {settings.KELLY_FRACTION}")
-    logger.info(f"  Min edge: {settings.MIN_EDGE_PCT * 100:.1f}¢")
+    logger.info(f"  Min edge: {settings.MIN_EDGE_PCT * 100:.1f}c")
     logger.info(f"  Max risk per trade: {settings.MAX_PORTFOLIO_RISK_PCT * 100:.1f}%")
     logger.info("=" * 60)
 
@@ -99,9 +118,45 @@ def main() -> None:
             logger.error("KALSHI_API_KEY not set. Cannot run in live mode.")
             sys.exit(1)
 
-    # Orchestrator will be implemented in Sprint 7
-    logger.info("Orchestrator not yet implemented (Sprint 7). Exiting.")
-    logger.info("Run 'python scripts/backfill_emos.py' to train initial EMOS parameters.")
+    stations = load_stations(args.stations)
+    logger.info(f"Stations: {stations}")
+
+    # Start Prometheus metrics server
+    try:
+        from prometheus_client import start_http_server
+        start_http_server(8000)
+        logger.info("Prometheus metrics server started on port 8000")
+    except Exception as e:
+        logger.warning(f"Could not start Prometheus server: {e}")
+
+    # Initialize orchestrator
+    from src.orchestrator import KalshiBotOrchestrator
+
+    orchestrator = KalshiBotOrchestrator(
+        stations=stations,
+        dry_run=dry_run,
+    )
+
+    # Set up graceful shutdown
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    def handle_shutdown(sig: int, frame: object) -> None:
+        logger.info(f"Received signal {sig}, shutting down gracefully...")
+        orchestrator.request_shutdown()
+
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
+
+    # Run the orchestrator
+    try:
+        loop.run_until_complete(orchestrator.run())
+    except KeyboardInterrupt:
+        logger.info("KeyboardInterrupt — shutting down")
+        orchestrator.request_shutdown()
+    finally:
+        loop.close()
+        logger.info("KalshiBot 3.0 stopped.")
 
 
 if __name__ == "__main__":

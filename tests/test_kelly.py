@@ -1,8 +1,8 @@
 """
-Unit tests for Kelly criterion math.
+Unit tests for Kelly criterion math — Sprint 6/8.
 
-These tests verify the core Kelly formula independent of the full KellySizer class
-(which is implemented in Sprint 6). The math must be correct before any money flows.
+These tests verify both the standalone Kelly formula AND the full KellySizer class
+with risk controls. The math must be correct before any money flows.
 
 Kelly formula for binary prediction markets:
     f* = (p - c) / (1 - c)
@@ -12,6 +12,13 @@ Quarter-Kelly: f = f* / 4
 """
 
 from __future__ import annotations
+
+import pytest
+
+from src.sizing.kelly import KellySizer, BetOpportunity, SizedOrder
+
+
+# --- Standalone formula helpers (kept for backward compat with Sprint 4 tests) ---
 
 
 def kelly_fraction(p_yes: float, market_price: float) -> float:
@@ -30,6 +37,9 @@ def kelly_fraction_no(p_yes: float, market_price: float) -> float:
         return 0.0
     f = (p_no - no_price) / (1.0 - no_price)
     return f
+
+
+# --- Formula tests (from Sprint 4, preserved) ---
 
 
 class TestKellyPositiveEdge:
@@ -126,3 +136,183 @@ class TestKellyEdgeCases:
         """Market price 1.0 is degenerate."""
         f = kelly_fraction(p_yes=0.50, market_price=1.0)
         assert f == 0.0
+
+
+# --- KellySizer class tests (Sprint 6/8) ---
+
+
+class TestKellySizerPositiveEdge:
+    """Test the KellySizer class with positive edge."""
+
+    def test_yes_bet_detected(self):
+        sizer = KellySizer()
+        result = sizer.compute_single_bet_kelly(p_yes=0.55, market_price_yes=0.42)
+        assert result.best_side == "YES"
+        assert result.best_f > 0
+        assert result.edge_cents > 0
+
+    def test_yes_kelly_fraction(self):
+        sizer = KellySizer()
+        result = sizer.compute_single_bet_kelly(
+            p_yes=0.55, market_price_yes=0.42, kelly_fraction=0.25,
+        )
+        # Full Kelly: (0.55 - 0.42) / (1 - 0.42) = 0.2241
+        # Quarter Kelly: 0.2241 * 0.25 = 0.0560
+        expected_full = (0.55 - 0.42) / (1 - 0.42)
+        expected_quarter = expected_full * 0.25
+        assert abs(result.f_yes - expected_quarter) < 1e-10
+        assert abs(result.best_f - expected_quarter) < 1e-10
+
+
+class TestKellySizerNegativeEdge:
+    """Test the KellySizer with edge on NO side."""
+
+    def test_no_bet_detected(self):
+        sizer = KellySizer()
+        result = sizer.compute_single_bet_kelly(p_yes=0.40, market_price_yes=0.42)
+        assert result.best_side == "NO"
+        assert result.best_f > 0
+
+    def test_no_edge_cents(self):
+        sizer = KellySizer()
+        result = sizer.compute_single_bet_kelly(p_yes=0.40, market_price_yes=0.42)
+        # Edge for NO bet: market thinks YES is 42c, we think it's 40c
+        # So NO edge = 42 - 40 = 2 cents
+        assert abs(result.edge_cents - 2.0) < 1e-10
+
+
+class TestKellySizerBreakeven:
+    """Test that breakeven gives PASS."""
+
+    def test_breakeven_pass(self):
+        sizer = KellySizer()
+        result = sizer.compute_single_bet_kelly(p_yes=0.42, market_price_yes=0.42)
+        assert result.best_side == "PASS"
+        assert result.best_f == 0.0
+        assert result.edge_cents == 0.0
+
+
+class TestKellySizerFraction:
+    """Verify quarter-Kelly is exactly 25% of full Kelly."""
+
+    def test_fraction_scaling(self):
+        sizer = KellySizer()
+        full = sizer.compute_single_bet_kelly(
+            p_yes=0.55, market_price_yes=0.42, kelly_fraction=1.0,
+        )
+        quarter = sizer.compute_single_bet_kelly(
+            p_yes=0.55, market_price_yes=0.42, kelly_fraction=0.25,
+        )
+        assert abs(quarter.f_yes - full.f_yes * 0.25) < 1e-10
+        assert abs(quarter.best_f - full.best_f * 0.25) < 1e-10
+
+
+class TestKellySizerRiskControls:
+    """Test risk control application via KellySizer.apply_risk_controls."""
+
+    def test_max_single_bet_cap(self):
+        """Verify 2% max single bet hard limit fires."""
+        sizer = KellySizer()
+        # Create an order that would be too large
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=42,
+            contracts=100,  # 100 * 42c = $42, way over 2% of $1000
+            expected_edge_cents=5.0,
+            kelly_fraction=0.10,
+        )
+        result = sizer.apply_risk_controls(order, bankroll=1000.0, current_exposure=0.0)
+
+        # 2% of $1000 = $20, at 42c/contract => max 47 contracts
+        max_contracts = int(20.0 * 100 / 42)  # = 47
+        assert result.contracts <= max_contracts
+        assert any("CAPPED" in r for r in result.risk_controls_applied)
+
+    def test_min_edge_blocking(self):
+        """Edge below 3c should block the order."""
+        sizer = KellySizer()
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=42,
+            contracts=10,
+            expected_edge_cents=1.5,  # Below 3c minimum
+            kelly_fraction=0.01,
+        )
+        result = sizer.apply_risk_controls(order, bankroll=10000.0, current_exposure=0.0)
+        assert result.contracts == 0
+        assert any("BLOCKED" in r for r in result.risk_controls_applied)
+
+    def test_max_spread_blocking(self):
+        """Spread > 8c should block the order."""
+        sizer = KellySizer()
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=42,
+            contracts=10,
+            expected_edge_cents=5.0,
+            kelly_fraction=0.05,
+        )
+        result = sizer.apply_risk_controls(
+            order, bankroll=10000.0, current_exposure=0.0, spread_cents=12.0,
+        )
+        assert result.contracts == 0
+        assert any("spread" in r.lower() for r in result.risk_controls_applied)
+
+    def test_portfolio_exposure_cap(self):
+        """Total exposure > 20% should cap additional orders."""
+        sizer = KellySizer()
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=50,
+            contracts=100,  # 100 * 50c = $50 order
+            expected_edge_cents=5.0,
+            kelly_fraction=0.05,
+        )
+        # Already at 19.8% exposure ($1980 of $10000), trying to add $50 more
+        # Max total = $2000, remaining = $20
+        # remaining * 100 / price_cents = 20 * 100 / 50 = 40 contracts
+        # 40 contracts * 50c = $20 <= $20 remaining. Correct.
+        result = sizer.apply_risk_controls(
+            order, bankroll=10000.0, current_exposure=1980.0,
+        )
+        assert result.contracts == 40  # $20 remaining / $0.50 per contract
+        assert result.contracts < 100  # Was reduced from original 100
+        assert any("portfolio" in r.lower() for r in result.risk_controls_applied)
+
+    def test_max_contracts_cap(self):
+        """Orders > 100 contracts should be capped."""
+        sizer = KellySizer()
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=5,
+            contracts=500,
+            expected_edge_cents=5.0,
+            kelly_fraction=0.05,
+        )
+        result = sizer.apply_risk_controls(
+            order, bankroll=1000000.0, current_exposure=0.0,
+        )
+        assert result.contracts <= 100
+
+    def test_small_edge_not_capped(self):
+        """Small legitimate orders should pass through without capping."""
+        sizer = KellySizer()
+        order = SizedOrder(
+            ticker="HIGHNY-T85",
+            side="YES",
+            price_cents=42,
+            contracts=5,
+            expected_edge_cents=5.0,
+            kelly_fraction=0.01,
+        )
+        result = sizer.apply_risk_controls(
+            order, bankroll=100000.0, current_exposure=0.0,
+        )
+        assert result.contracts == 5
+        assert not any("CAPPED" in r for r in result.risk_controls_applied)
+        assert not any("BLOCKED" in r for r in result.risk_controls_applied)

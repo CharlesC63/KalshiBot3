@@ -1,0 +1,163 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "kalshibot-main",
+    "title": "KalshiBot 3.0 Dashboard",
+    "tags": ["kalshibot", "trading"],
+    "timezone": "UTC",
+    "refresh": "30s",
+    "time": {
+      "from": "now-24h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Daily P&L (cents)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "expr": "kalshibot_pnl_cents",
+            "legendFormat": "Unrealized P&L"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "cents",
+            "color": { "mode": "palette-classic" }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Win Rate by Signal",
+        "type": "bargauge",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+        "targets": [
+          {
+            "expr": "rate(kalshibot_trades_total{outcome=\"win\"}[24h]) / rate(kalshibot_trades_total[24h])",
+            "legendFormat": "{{station}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "min": 0,
+            "max": 1
+          }
+        }
+      },
+      {
+        "id": 3,
+        "title": "EMOS CRPS by Station",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "expr": "kalshibot_emos_crps",
+            "legendFormat": "{{station}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "fahrenheit",
+            "custom": {
+              "thresholdsStyle": {
+                "mode": "line"
+              }
+            },
+            "thresholds": {
+              "steps": [
+                { "value": 0, "color": "green" },
+                { "value": 3, "color": "yellow" },
+                { "value": 5, "color": "red" }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 4,
+        "title": "Alpha IC Table",
+        "type": "table",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "targets": [
+          {
+            "expr": "kalshibot_alpha_ic",
+            "legendFormat": "{{signal_id}}",
+            "instant": true,
+            "format": "table"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "left"
+            }
+          },
+          "overrides": [
+            {
+              "matcher": { "id": "byName", "options": "Value" },
+              "properties": [
+                { "id": "displayName", "value": "IC" },
+                { "id": "unit", "value": "short" },
+                {
+                  "id": "thresholds",
+                  "value": {
+                    "steps": [
+                      { "value": 0, "color": "red" },
+                      { "value": 0.05, "color": "yellow" },
+                      { "value": 0.10, "color": "green" }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 5,
+        "title": "Current Positions",
+        "type": "stat",
+        "gridPos": { "h": 4, "w": 12, "x": 0, "y": 16 },
+        "targets": [
+          {
+            "expr": "count(kalshibot_trades_total) or vector(0)",
+            "legendFormat": "Total Trades"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short"
+          }
+        }
+      },
+      {
+        "id": 6,
+        "title": "Data Freshness (seconds)",
+        "type": "timeseries",
+        "gridPos": { "h": 4, "w": 12, "x": 12, "y": 16 },
+        "targets": [
+          {
+            "expr": "kalshibot_data_freshness_seconds",
+            "legendFormat": "{{source}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s",
+            "thresholds": {
+              "steps": [
+                { "value": 0, "color": "green" },
+                { "value": 300, "color": "yellow" },
+                { "value": 600, "color": "red" }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}
