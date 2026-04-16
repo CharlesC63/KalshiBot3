@@ -81,6 +81,7 @@ from src.ingestion.kalshi import (
     get_orderbook,
     discover_markets_for_stations,
     get_balance,
+    get_positions,
 )
 from src.ingestion.kalshi_ws import KalshiWSClient
 from src.execution.executor import KalshiExecutor
@@ -1000,6 +1001,20 @@ class KalshiBotOrchestrator:
             logger.info(f"Account balance: ${self.bankroll:.2f}")
         except Exception as e:
             logger.warning(f"Failed to fetch balance: {e}")
+
+        # Sync risk state brackets with actual open positions
+        try:
+            live_positions = get_positions()
+            self.positions = live_positions
+            pos_tickers = {p.ticker for p in live_positions}
+            ticker_city_map = {p.ticker: self._ticker_to_city(p.ticker) for p in live_positions}
+            self.risk_state.sync_with_positions(pos_tickers, ticker_city_map)
+            logger.info(
+                f"Synced {len(live_positions)} live positions with risk state. "
+                f"Brackets: {dict(self.risk_state.data.city_date_brackets)}"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to sync positions: {e}")
 
         logger.info(
             f"Market discovery complete: {len(self.market_contexts)} active markets "

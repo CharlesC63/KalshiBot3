@@ -318,7 +318,14 @@ class SettlementIntelligence:
             p_rounded = self.apply_asos_range_correction(
                 threshold_f, structure.threshold_upper_f, calibrated_forecast,
             )
+        elif structure.comparison == ComparisonType.BELOW:
+            # apply_asos_rounding_correction returns P(ASOS >= threshold).
+            # For BELOW markets, p_yes = P(ASOS < threshold) = 1 - P(ASOS >= threshold).
+            p_rounded = 1.0 - self.apply_asos_rounding_correction(
+                threshold_f, calibrated_forecast,
+            )
         else:
+            # ABOVE: p_yes = P(ASOS >= threshold) — directly from MC
             p_rounded = self.apply_asos_rounding_correction(
                 threshold_f, calibrated_forecast,
             )
@@ -675,12 +682,31 @@ class SettlementIntelligence:
                 midpoint = float(threshold_str)
                 threshold_f = midpoint - 0.5   # lower bound (e.g., 73.0)
                 threshold_upper_f = midpoint + 0.5  # upper bound (e.g., 74.0)
-            elif hl == "HIGH":
-                comparison = ComparisonType.ABOVE
+            elif strike_type == "T":
+                # Threshold market: direction (above/below) must be parsed
+                # from the title because the ticker alone doesn't encode it.
+                # Kalshi titles use "<X°" for below and ">X°" for above.
+                # Examples:
+                #   KXHIGHLAX-26APR17-T78: "Will the high temp in LA be <78°"
+                #   KXHIGHLAX-26APR17-T85: "Will the high temp in LA be >85°"
                 threshold_f = float(threshold_str)
-            else:
-                comparison = ComparisonType.BELOW
-                threshold_f = float(threshold_str)
+                raw_title = market.title or ""
+                threshold_int = str(int(threshold_f))
+                if f"<{threshold_int}" in raw_title:
+                    comparison = ComparisonType.BELOW
+                elif f">{threshold_int}" in raw_title:
+                    comparison = ComparisonType.ABOVE
+                elif "<" in raw_title:
+                    comparison = ComparisonType.BELOW
+                elif ">" in raw_title:
+                    comparison = ComparisonType.ABOVE
+                else:
+                    # Last resort: default based on HIGH/LOW prefix
+                    comparison = ComparisonType.ABOVE if hl == "HIGH" else ComparisonType.BELOW
+                    logger.warning(
+                        f"T-type market {market.ticker} has no </> in title "
+                        f"'{raw_title}', defaulting to {comparison.value}"
+                    )
 
             # Resolve station from ticker prefix
             prefix = hl + city_code

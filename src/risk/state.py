@@ -212,6 +212,33 @@ class RiskState:
             )
         self.save()
 
+    def sync_with_positions(self, active_tickers: set[str], ticker_to_city: dict[str, str]) -> None:
+        """Sync bracket counts and city deployment with actual open positions.
+
+        Called on startup to correct stale state from closed positions.
+        Rebuilds city_date_brackets from the set of currently active tickers.
+        """
+        old_brackets = dict(self.data.city_date_brackets)
+        self.data.city_date_brackets.clear()
+        self.data.city_deployed_cents = {}
+        self.data.daily_deployed_cents = 0
+
+        for ticker in active_tickers:
+            city = ticker_to_city.get(ticker, "")
+            if city and "-" in ticker:
+                settle_date = ticker.split("-")[1]
+                bracket_key = f"{city}:{settle_date}"
+                self.data.city_date_brackets[bracket_key] = (
+                    self.data.city_date_brackets.get(bracket_key, 0) + 1
+                )
+
+        if old_brackets != self.data.city_date_brackets:
+            logger.info(
+                f"RISK_STATE: Synced brackets with live positions. "
+                f"Old: {old_brackets} -> New: {dict(self.data.city_date_brackets)}"
+            )
+        self.save()
+
     def get_city_win_rate(self, city: str) -> float:
         """Compute historical win rate for a city from trade history."""
         city_trades = [
