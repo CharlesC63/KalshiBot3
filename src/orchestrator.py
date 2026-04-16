@@ -69,6 +69,10 @@ from src.ingestion.ensemble import (
 from src.calibration.emos import EMOSParams
 from src.settlement.intelligence import SettlementIntelligence, SettlementProbability
 from src.sizing.kelly import KellySizer, BetOpportunity, SizedOrder
+from src.risk.conviction import ConvictionScorer, ConvictionResult
+from src.risk.trade_filter import TradeFilter, FilterResult
+from src.risk.controls import RiskControls
+from src.risk.state import RiskState, TradeRecord
 from src.ingestion.kalshi import (
     KalshiMarket,
     Orderbook,
@@ -212,6 +216,12 @@ class KalshiBotOrchestrator:
         self.executor = KalshiExecutor(dry_run=dry_run)
         self._ws_client: KalshiWSClient | None = None
 
+        # Risk management subsystems (new — ported from 2.0)
+        self.risk_state = RiskState()
+        self.conviction_scorer = ConvictionScorer()
+        self.trade_filter = TradeFilter()
+        self.risk_controls = RiskControls(self.risk_state)
+
         # State tracking
         self.market_contexts: dict[str, MarketContext] = {}
         self.positions: list[Position] = []
@@ -253,10 +263,20 @@ class KalshiBotOrchestrator:
         logger.info(f"  Dry run: {self.dry_run}")
         logger.info(f"  Kelly fraction: {settings.KELLY_FRACTION}")
         logger.info(f"  Min edge: {settings.MIN_EDGE_PCT * 100:.1f}c")
+        logger.info(f"  Min conviction: {settings.MIN_CONVICTION}")
+        logger.info(f"  Daily loss limit: {settings.DAILY_LOSS_LIMIT_PCT:.0%}")
+        logger.info(f"  Drawdown halt: {settings.DRAWDOWN_HALT_PCT:.0%}")
 
         # Load persisted state
         self.alpha_registry.load_state()
         self._load_emos_params()
+
+        # Initialize risk state for today
+        today_str = date.today().isoformat()
+        self.risk_state.reset_daily(today_str, int(self.bankroll * 100))
+        # Weekly reset on Mondays
+        monday = date.today() - timedelta(days=date.today().weekday())
+        self.risk_state.reset_weekly(monday.isoformat())
 
         # Initial data fetch
         await self.refresh_forecast_data()
@@ -291,6 +311,7 @@ class KalshiBotOrchestrator:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.alpha_registry.save_state()
+            self.risk_state.save()
             logger.info("Orchestrator shutdown complete.")
 
     def request_shutdown(self) -> None:
@@ -386,47 +407,156 @@ class KalshiBotOrchestrator:
         )
         ctx.last_settlement_prob = settlement
 
-        # Step 4: Kelly sizing
+        # Step 4: Kelly sizing (basic — to determine side and edge)
         kelly_result = self.kelly_sizer.compute_single_bet_kelly(
             p_yes=settlement.p_yes,
             market_price_yes=market_price_yes,
             kelly_fraction=settings.KELLY_FRACTION,
         )
 
-        # Step 5: Check if we should trade
-        if kelly_result.best_side != "PASS" and abs(kelly_result.edge_cents) >= settings.MIN_EDGE_PCT * 100:
-            ctx.state = MarketState.BETTING
-
-            opp = BetOpportunity(
-                ticker=ticker,
-                station=station,
-                side=kelly_result.best_side,
-                settlement_probability=settlement.p_yes,
-                market_price=market_price_yes,
-                edge_cents=kelly_result.edge_cents,
-                signal_breakdown=combined.signal_breakdown if combined else {},
-            )
-
-            orders = self.kelly_sizer.compute_portfolio_kelly(
-                opportunities=[opp],
-                current_positions=self.positions,
-                bankroll=self.bankroll,
-            )
-
-            for order in orders:
-                if order.contracts > 0:
-                    await self._execute_order(order)
-
-                    if PROM_AVAILABLE:
-                        TRADES_TOTAL.labels(
-                            station=station,
-                            side=order.side,
-                            outcome="placed",
-                        ).inc()
-                        EDGE_CENTS.observe(abs(kelly_result.edge_cents))
-
-        else:
+        # Step 5: NEW — Full conviction/filter/controls pipeline
+        if kelly_result.best_side == "PASS" or abs(kelly_result.edge_cents) < settings.MIN_EDGE_PCT * 100:
             ctx.state = MarketState.MONITORING
+        else:
+            # Extract city code from ticker for risk tracking
+            city = self._ticker_to_city(ticker)
+            raw_edge = abs(kelly_result.edge_cents) / 100.0  # Convert cents to fraction
+
+            # 5a. Score conviction
+            confidence = combined.confidence if combined else 0.5
+            emos_crps = None
+            params = self.param_store.load(station=station, target="max")
+            if params:
+                emos_crps = params.crps_score
+            ensemble_std = None
+            if forecast:
+                ensemble_std = forecast.std
+
+            forecast_age = None
+            if self._last_ensemble_fetch:
+                forecast_age = (datetime.utcnow() - self._last_ensemble_fetch).total_seconds() / 60.0
+
+            historical_wr = self.risk_state.get_city_win_rate(city) if city else None
+
+            conviction = self.conviction_scorer.score(
+                raw_edge=kelly_result.edge_cents / 100.0,
+                confidence=confidence,
+                market_price_yes=market_price_yes,
+                city=city,
+                side=kelly_result.best_side,
+                local_hour=datetime.utcnow().hour,  # Approximate — ideally local
+                emos_crps=emos_crps,
+                ensemble_std=ensemble_std,
+                forecast_age_minutes=forecast_age,
+                historical_win_rate=historical_wr,
+            )
+
+            if not conviction.passes_conviction:
+                logger.info(
+                    f"CONVICTION REJECT: {ticker} score={conviction.total_score:.0f} "
+                    f"min={conviction.min_conviction_for_city} "
+                    f"edge={conviction.fee_adjusted_edge:.1%} "
+                    f"passes_edge={conviction.passes_min_edge}"
+                )
+                ctx.state = MarketState.MONITORING
+            else:
+                # 5b. Apply trade filter
+                filter_result = self.trade_filter.filter(
+                    ticker=ticker,
+                    city=city,
+                    side=kelly_result.best_side,
+                    raw_edge=raw_edge,
+                    market_price_yes=market_price_yes,
+                    bankroll_cents=int(self.bankroll * 100),
+                    city_date_brackets=self.risk_state.data.city_date_brackets,
+                    n_active_positions=len(self.positions),
+                )
+
+                if not filter_result.passed:
+                    logger.info(
+                        f"FILTER REJECT: {ticker} by={filter_result.rejected_by} "
+                        f"reason={filter_result.rejection_reason}"
+                    )
+                    ctx.state = MarketState.MONITORING
+                else:
+                    # 5c. Check risk controls
+                    can_trade, risk_reason = self.risk_controls.can_trade(
+                        conviction_score=conviction.total_score,
+                    )
+
+                    if not can_trade:
+                        logger.warning(f"RISK BLOCK: {ticker} — {risk_reason}")
+                        ctx.state = MarketState.MONITORING
+                    else:
+                        # 5d. All checks passed — size and execute
+                        ctx.state = MarketState.BETTING
+
+                        # Get drawdown size multiplier
+                        size_mult = self.risk_controls.get_size_multiplier()
+
+                        opp = BetOpportunity(
+                            ticker=ticker,
+                            station=station,
+                            side=kelly_result.best_side,
+                            settlement_probability=settlement.p_yes,
+                            market_price=market_price_yes,
+                            edge_cents=kelly_result.edge_cents,
+                            signal_breakdown=combined.signal_breakdown if combined else {},
+                        )
+
+                        orders = self.kelly_sizer.compute_portfolio_kelly(
+                            opportunities=[opp],
+                            current_positions=self.positions,
+                            bankroll=self.bankroll * size_mult,
+                        )
+
+                        for order in orders:
+                            if order.contracts > 0:
+                                # Check deployment limits before executing
+                                position_cents = order.contracts * order.price_cents
+                                allowed, dep_reason, adjusted_cents = (
+                                    self.risk_controls.check_deployment_limits(
+                                        position_cents=position_cents,
+                                        city=city,
+                                    )
+                                )
+                                if not allowed:
+                                    logger.info(
+                                        f"DEPLOY CAP: {ticker} — {dep_reason}"
+                                    )
+                                    continue
+
+                                # Adjust contracts if deployment cap reduced size
+                                if adjusted_cents < position_cents and order.price_cents > 0:
+                                    order.contracts = max(
+                                        1, adjusted_cents // order.price_cents
+                                    )
+
+                                await self._execute_order(order)
+
+                                # Track deployment in risk state
+                                self.risk_state.commit_deployment(
+                                    position_cents=order.contracts * order.price_cents,
+                                    city=city,
+                                    ticker=ticker,
+                                )
+
+                                logger.info(
+                                    f"TRADE: {ticker} {order.side} x{order.contracts} "
+                                    f"@ {order.price_cents}c conviction={conviction.total_score:.0f} "
+                                    f"edge={kelly_result.edge_cents:.1f}c"
+                                )
+
+                                if PROM_AVAILABLE:
+                                    TRADES_TOTAL.labels(
+                                        station=station,
+                                        side=order.side,
+                                        outcome="placed",
+                                    ).inc()
+                                    EDGE_CENTS.observe(abs(kelly_result.edge_cents))
+
+                        if not any(o.contracts > 0 for o in orders):
+                            ctx.state = MarketState.MONITORING
 
         # Step 6: Check existing positions for exit signals
         if ctx.position:
@@ -806,6 +936,24 @@ class KalshiBotOrchestrator:
                 return icao
         return ""
 
+    @staticmethod
+    def _ticker_to_city(ticker: str) -> str:
+        """Extract city code from a Kalshi weather ticker.
+
+        E.g., KXHIGHNY-26APR10-B65.5 -> 'NY'
+              KXLOWCHI-26APR10-B32 -> 'CHI'
+              HIGHMIA-26APR10-B85 -> 'MIA'
+        """
+        import re
+        upper = ticker.upper()
+        # Strip KX prefix if present
+        check = upper[2:] if upper.startswith("KX") else upper
+        # Match HIGH<city> or LOW<city> prefix
+        m = re.match(r"(?:HIGH|LOW)([A-Z]+)", check)
+        if m:
+            return m.group(1)
+        return ""
+
     # --- Market Discovery ---
 
     async def _discover_and_subscribe_markets(self) -> None:
@@ -845,9 +993,10 @@ class KalshiBotOrchestrator:
                 f"Subscribed to {len(new_tickers)} new market tickers via WebSocket"
             )
 
-        # Fetch account balance
+        # Fetch account balance and sync risk state
         try:
             self.bankroll = get_balance()
+            self.risk_state.update_balance(int(self.bankroll * 100))
             logger.info(f"Account balance: ${self.bankroll:.2f}")
         except Exception as e:
             logger.warning(f"Failed to fetch balance: {e}")
@@ -984,6 +1133,16 @@ class KalshiBotOrchestrator:
         order_id = data.get("order_id", "")
         ticker = data.get("market_ticker", "")
         logger.info(f"WS fill: order={order_id} ticker={ticker}")
+
+        # Clear pending ticker so cooldown can re-evaluate
+        self._pending_tickers.discard(ticker)
+
+        # Update balance after fills
+        try:
+            self.bankroll = get_balance()
+            self.risk_state.update_balance(int(self.bankroll * 100))
+        except Exception as e:
+            logger.warning(f"Failed to refresh balance after fill: {e}")
 
     async def _rest_orderbook_bootstrap(self) -> None:
         """Periodically fetch full orderbooks via REST as a fallback/resync.

@@ -1,8 +1,8 @@
 """
-Kelly Criterion Bet Sizer — Sprint 6.
+Kelly Criterion Bet Sizer — Sprint 6/9 (fee-aware).
 
 Implements fractional Kelly criterion for binary prediction markets with
-full risk controls.
+full risk controls and Kalshi fee awareness.
 
 THEORY FOR STUDENTS:
     Kelly criterion maximizes E[log(wealth)] — the geometric growth rate.
@@ -21,10 +21,17 @@ THEORY FOR STUDENTS:
 
     This is just: (edge) / (net odds)
 
-    We use QUARTER-KELLY (f = f*/4) for three reasons:
+    We use 30%-KELLY (f = f* * 0.30) because:
     1. Our probability estimates have ~5% standard error from EMOS
     2. We run multiple positions simultaneously (portfolio Kelly applies)
     3. Fractional Kelly has much better drawdown characteristics
+    4. Account for Kalshi's 7% taker fee on winnings
+
+FEE-AWARE KELLY:
+    Kalshi charges 7% on winnings for taker orders. The fee-aware Kelly
+    formula adjusts the payout:
+        net_win = gross_win * (1 - fee_rate)
+        f* = (p * net_win - (1-p) * cost) / net_win
 
 MULTI-ASSET KELLY:
     When betting multiple markets simultaneously, the single-bet Kelly formula
@@ -153,15 +160,16 @@ class KellySizer:
         Simplified: f* = (p - c) / (1 - c)
         This is just: (edge) / (net odds)
 
-        We use QUARTER-KELLY (f = f*/4) for three reasons:
+        We use 30%-KELLY (f = f* * 0.30) because:
         1. Our probability estimates have ~5% standard error from EMOS
         2. We run multiple positions simultaneously (portfolio Kelly applies)
         3. Fractional Kelly has much better drawdown characteristics
+        4. Must account for Kalshi's 7% taker fee
 
     Usage:
         sizer = KellySizer()
         result = sizer.compute_single_bet_kelly(p_yes=0.55, market_price_yes=0.42)
-        # result.best_side = "YES", result.best_f ≈ 0.056 (quarter-Kelly)
+        # result.best_side = "YES", result.best_f ≈ 0.067 (30% Kelly)
     """
 
     # Hard risk limits (never violated)
@@ -172,11 +180,15 @@ class KellySizer:
     MIN_CONTRACTS = 1               # Orders must be at least 1 contract
     MAX_CONTRACTS = 100             # Price impact limit
 
+    # Fee constants
+    KALSHI_TAKER_FEE = 0.07
+    KALSHI_MAKER_FEE = 0.0175
+
     def compute_single_bet_kelly(
         self,
         p_yes: float,
         market_price_yes: float,
-        kelly_fraction: float = 0.25,
+        kelly_fraction: float = 0.30,
     ) -> KellyResult:
         """Compute Kelly-optimal fraction of bankroll to bet on YES (or NO).
 
@@ -187,8 +199,8 @@ class KellySizer:
         We compute both sides and recommend the one with higher f*.
         If both are negative (no edge either direction), return PASS.
 
-        The kelly_fraction parameter scales down from full Kelly (default 0.25
-        for quarter-Kelly).
+        The kelly_fraction parameter scales down from full Kelly (default 0.30
+        for 30%-Kelly — more conservative than 2.0's half-Kelly).
 
         Args:
             p_yes: Calibrated probability of YES outcome (0 to 1).
@@ -238,6 +250,60 @@ class KellySizer:
             edge_cents=edge_cents,
             breakeven_price=p_yes,
         )
+
+    def compute_fee_aware_kelly(
+        self,
+        p_yes: float,
+        market_price_cents: int,
+        is_buy_yes: bool,
+        kelly_multiplier: float = 0.30,
+        is_maker: bool = False,
+    ) -> float:
+        """Compute fee-aware Kelly fraction for a binary contract.
+
+        Kalshi charges 7% on taker winnings, 1.75% on maker winnings.
+        The fee reduces the effective payout, which must be accounted for
+        in the Kelly formula.
+
+        Kelly formula with fees:
+            net_win = gross_win * (1 - fee_rate)
+            net_loss = cost
+            f* = (p * net_win - (1-p) * net_loss) / net_win
+
+        Args:
+            p_yes: Calibrated probability of YES outcome (0 to 1).
+            market_price_cents: Market YES price in cents (1-99).
+            is_buy_yes: True for YES buys, False for NO buys.
+            kelly_multiplier: Fraction of full Kelly (default 0.30).
+            is_maker: If True, use maker fee (1.75%) instead of taker (7%).
+
+        Returns:
+            Fraction of bankroll to deploy (0 to 0.20 cap).
+        """
+        fee_rate = self.KALSHI_MAKER_FEE if is_maker else self.KALSHI_TAKER_FEE
+
+        if is_buy_yes:
+            cost = market_price_cents / 100.0
+            gross_win = (100 - market_price_cents) / 100.0
+        else:
+            cost = (100 - market_price_cents) / 100.0
+            gross_win = market_price_cents / 100.0
+
+        net_win = gross_win * (1.0 - fee_rate)
+        net_loss = cost
+
+        if net_win <= 0:
+            return 0.0
+
+        # For NO buys: we win when NO wins = 1 - p_yes
+        p = p_yes if is_buy_yes else (1.0 - p_yes)
+        kelly = (p * net_win - (1.0 - p) * net_loss) / net_win
+
+        if kelly <= 0:
+            return 0.0
+
+        # Apply multiplier, cap at 20%
+        return min(kelly * kelly_multiplier, 0.20)
 
     def compute_portfolio_kelly(
         self,

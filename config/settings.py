@@ -38,8 +38,33 @@ class Settings(BaseSettings):
 
     # --- Risk Management ---
     MAX_PORTFOLIO_RISK_PCT: float = 0.07  # 7% max per trade
-    KELLY_FRACTION: float = 0.50  # half-Kelly
+    KELLY_FRACTION: float = 0.30  # 30% Kelly (was 0.50 half-Kelly — too aggressive)
+    KELLY_MULTIPLIER: float = 0.30  # Alias used by fee-aware Kelly
     MIN_EDGE_PCT: float = 0.03  # 3 cent minimum edge after costs
+
+    # --- Conviction & Filtering ---
+    MIN_CONVICTION: int = 70
+    KALSHI_TAKER_FEE: float = 0.07
+    MIN_NET_EDGE: float = 0.03  # 3% net edge after taker fee
+
+    # --- Loss Limits ---
+    DAILY_LOSS_LIMIT_PCT: float = 0.05  # 5% of account
+    WEEKLY_LOSS_LIMIT_PCT: float = 0.12  # 12% of account
+    CONSECUTIVE_LOSS_PAUSE: int = 3  # N consecutive losses -> pause
+    CONSECUTIVE_LOSS_PAUSE_HOURS: int = 24
+
+    # --- Drawdown Protection ---
+    DRAWDOWN_CAUTION_PCT: float = 0.20  # High-conviction only
+    DRAWDOWN_REDUCE_PCT: float = 0.35  # Half all sizes
+    DRAWDOWN_HALT_PCT: float = 0.50  # Stop all trading
+
+    # --- Position Limits ---
+    MAX_CONCURRENT_POSITIONS: int = 5
+    MAX_BRACKETS_PER_CITY_DATE: int = 2
+    MAX_COST_PER_CONTRACT: int = 85  # cents
+    MIN_CONTRACTS: int = 5
+    DAILY_DEPLOY_CAP_PCT: float = 0.70
+    MAX_PER_CITY_PCT: float = 0.35
 
     # --- EMOS Calibration ---
     EMOS_TRAINING_WINDOW_DAYS: int = 30
