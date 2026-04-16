@@ -1,0 +1,41 @@
+[Unit]
+Description=KalshiBot 3.0 — Weather Prediction Trading System
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/KalshiBot3
+ExecStart=/home/ubuntu/KalshiBot3/.venv/bin/python scripts/run_bot.py --no-dry-run
+Restart=always
+RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+# Graceful shutdown — send SIGTERM, wait 30s, then SIGKILL
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Environment
+EnvironmentFile=/home/ubuntu/KalshiBot3/.env
+
+# Watchdog — systemd kills process if no heartbeat in 120s
+WatchdogSec=120
+
+# Resource limits
+MemoryMax=1536M
+CPUQuota=80%
+
+# Logging
+StandardOutput=append:/home/ubuntu/KalshiBot3/logs/bot.log
+StandardError=append:/home/ubuntu/KalshiBot3/logs/bot_error.log
+
+# Security hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/KalshiBot3/logs /home/ubuntu/KalshiBot3/data
+
+[Install]
+WantedBy=multi-user.target
