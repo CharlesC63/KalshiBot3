@@ -2,20 +2,20 @@
 Kalshi REST + WebSocket Client — Market Data and Order Execution.
 
 Implements the complete Kalshi trading API v2 with:
-- HMAC-SHA256 request signing for authentication
+- RSA-PSS request signing for authentication
 - Rate limiting (10 req/sec with token bucket)
 - Exponential backoff on failures
 - DRY_RUN mode interception for paper trading
 - WebSocket orderbook streaming
 
-API Base: https://trading-api.kalshi.com/trade-api/v2
-WebSocket: wss://trading-api.kalshi.com/trade-api/ws/v2
+API Base: https://api.elections.kalshi.com/trade-api/v2
+WebSocket: wss://api.elections.kalshi.com/trade-api/ws/v2
 
 AUTHENTICATION:
-    Kalshi uses HMAC-SHA256 signing. Each request includes:
+    Kalshi uses RSA-PSS signing. Each request includes:
     - Timestamp in milliseconds
-    - Signature = HMAC-SHA256(secret, timestamp + method + path)
-    The API key is sent in the header.
+    - Signature = RSA-PSS(private_key, timestamp + method + path)
+    The API key ID is sent in the header.
 
 RATE LIMITING:
     Kalshi allows 10 requests per second. We implement a token bucket
@@ -32,8 +32,7 @@ DRY RUN:
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
+import base64
 import json
 import time
 from dataclasses import dataclass, field
@@ -42,6 +41,8 @@ from typing import Any, Callable
 
 import httpx
 import pandas as pd
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from loguru import logger
 
 from config.settings import settings
@@ -182,34 +183,52 @@ class TokenBucketRateLimiter:
         self._tokens -= 1.0
 
 
-# --- HMAC-SHA256 Signing ---
+# --- RSA-PSS Signing ---
+
+
+def _load_rsa_key():
+    """Load the RSA private key from settings (cached after first load)."""
+    if not hasattr(_load_rsa_key, "_cached_key"):
+        pem = settings.KALSHI_API_SECRET_RSA
+        if not pem:
+            # Fallback: try legacy secret field
+            pem = settings.KALSHI_API_SECRET
+        if not pem:
+            raise ValueError("No Kalshi API RSA key configured. Set KALSHI_API_SECRET_RSA in .env")
+        _load_rsa_key._cached_key = serialization.load_pem_private_key(
+            pem.encode(), password=None
+        )
+    return _load_rsa_key._cached_key
 
 
 def _sign_request(
-    api_secret: str,
     timestamp_ms: int,
     method: str,
     path: str,
 ) -> str:
-    """Generate HMAC-SHA256 signature for Kalshi API authentication.
+    """Generate RSA-PSS signature for Kalshi API authentication.
 
-    Kalshi signs: timestamp_ms + method (uppercase) + path
+    Kalshi signs: timestamp_ms + method (uppercase) + path (without query params)
+    Uses RSA-PSS with SHA-256 and maximum salt length.
     """
-    message = f"{timestamp_ms}{method.upper()}{path}"
-    signature = hmac.new(
-        api_secret.encode("utf-8"),
-        message.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    return signature
+    path_without_query = path.split("?")[0]
+    message = f"{timestamp_ms}{method.upper()}{path_without_query}"
+    private_key = _load_rsa_key()
+    signature = private_key.sign(
+        message.encode(),
+        asym_padding.PSS(
+            mgf=asym_padding.MGF1(hashes.SHA256()),
+            salt_length=asym_padding.PSS.MAX_LENGTH,
+        ),
+        hashes.SHA256(),
+    )
+    return base64.b64encode(signature).decode()
 
 
 def _auth_headers(method: str, path: str) -> dict[str, str]:
     """Generate authentication headers for a Kalshi API request."""
     timestamp_ms = int(time.time() * 1000)
-    signature = _sign_request(
-        settings.KALSHI_API_SECRET, timestamp_ms, method, path
-    )
+    signature = _sign_request(timestamp_ms, method, path)
     return {
         "KALSHI-ACCESS-KEY": settings.KALSHI_API_KEY,
         "KALSHI-ACCESS-SIGNATURE": signature,
@@ -238,7 +257,9 @@ def _request(
     _rate_limiter.acquire_sync()
 
     url = f"{settings.KALSHI_BASE_URL}{path}"
-    headers = _auth_headers(method, path)
+    # Kalshi requires signing the full API path including /trade-api/v2 prefix
+    full_path = f"/trade-api/v2{path}"
+    headers = _auth_headers(method, full_path)
 
     for attempt in range(_max_retries):
         try:
@@ -559,9 +580,7 @@ class KalshiOrderbookStream:
 
         timestamp_ms = int(time.time() * 1000)
         path = "/trade-api/ws/v2"
-        signature = _sign_request(
-            settings.KALSHI_API_SECRET, timestamp_ms, "GET", path
-        )
+        signature = _sign_request(timestamp_ms, "GET", path)
 
         ws_url = (
             f"{settings.KALSHI_WS_URL}"

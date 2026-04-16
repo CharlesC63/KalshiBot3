@@ -25,9 +25,10 @@ class Settings(BaseSettings):
 
     # --- Kalshi API ---
     KALSHI_API_KEY: str = ""
-    KALSHI_API_SECRET: str = ""
-    KALSHI_BASE_URL: str = "https://trading-api.kalshi.com/trade-api/v2"
-    KALSHI_WS_URL: str = "wss://trading-api.kalshi.com/trade-api/ws/v2"
+    KALSHI_API_SECRET: str = ""  # Legacy HMAC secret (if used)
+    KALSHI_API_SECRET_RSA: str = ""  # RSA private key for HMAC-SHA256 signing
+    KALSHI_BASE_URL: str = "https://api.elections.kalshi.com/trade-api/v2"
+    KALSHI_WS_URL: str = "wss://api.elections.kalshi.com/trade-api/ws/v2"
 
     # --- Open-Meteo ---
     OPEN_METEO_API_KEY: str = ""
