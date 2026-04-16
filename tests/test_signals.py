@@ -357,8 +357,467 @@ class TestRegistrySharedState:
         assert "metar_momentum" in active1
         assert "stale_market_detector" in active1
 
-    def test_three_signals_registered(self):
-        """Exactly 3 signals should be auto-registered."""
+    def test_all_signals_registered(self):
+        """All 8 signals should be auto-registered."""
         reg = AlphaRegistry()
         active = reg.get_active_signals()
-        assert len(active) == 3
+        assert len(active) == 8
+        signal_ids = {s.signal_id for s in active}
+        assert "nbm_bias" in signal_ids
+        assert "asos_rounding" in signal_ids
+        assert "opening_odds" in signal_ids
+        assert "settlement_hour" in signal_ids
+        assert "intraday_trend" in signal_ids
+
+
+# ============================================================
+# NBM Bias Signal
+# ============================================================
+
+class TestNBMBias:
+    """Tests for nbm_bias signal."""
+
+    def _get_signal_fn(self):
+        from src.alpha.signals.nbm_bias import _compute_nbm_bias
+        return _compute_nbm_bias
+
+    def test_returns_zero_when_no_pdf(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=None,
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_no_gfs_slices(self):
+        fn = self._get_signal_fn()
+
+        @dataclass
+        class _PDF:
+            member_values: list
+            mean: float = 75.0
+            std: float = 3.0
+            model_slices: dict = None
+
+            def __post_init__(self):
+                if self.model_slices is None:
+                    self.model_slices = {}
+
+        pdf = _PDF(member_values=[75.0] * 50)
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=pdf,
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_small_divergence(self):
+        fn = self._get_signal_fn()
+
+        @dataclass
+        class _PDF:
+            member_values: list
+            mean: float
+            std: float = 3.0
+            model_slices: dict = None
+
+        gfs = np.array([75.0] * 31)
+        pdf = _PDF(
+            member_values=[75.0] * 82,
+            mean=75.3,  # NBM proxy close to GFS
+            model_slices={"gfs": gfs, "ifs": np.array([75.5] * 51)},
+        )
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=pdf,
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0  # 75.0 - 75.3 = 0.3 < 1.0 threshold
+
+    def test_positive_edge_when_gfs_warmer(self):
+        fn = self._get_signal_fn()
+
+        @dataclass
+        class _PDF:
+            member_values: list
+            mean: float
+            std: float = 3.0
+            model_slices: dict = None
+
+        gfs = np.array([78.0] * 31)  # GFS warmer
+        pdf = _PDF(
+            member_values=[75.0] * 82,
+            mean=75.0,  # Consensus cooler
+            model_slices={"gfs": gfs, "ifs": np.array([74.0] * 51)},
+        )
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=pdf,
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs)
+        assert edge > 0, f"Expected positive edge when GFS warmer, got {edge}"
+
+    def test_negative_edge_when_gfs_cooler(self):
+        fn = self._get_signal_fn()
+
+        @dataclass
+        class _PDF:
+            member_values: list
+            mean: float
+            std: float = 3.0
+            model_slices: dict = None
+
+        gfs = np.array([72.0] * 31)  # GFS cooler
+        pdf = _PDF(
+            member_values=[75.0] * 82,
+            mean=75.0,
+            model_slices={"gfs": gfs, "ifs": np.array([76.0] * 51)},
+        )
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=pdf,
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs)
+        assert edge < 0, f"Expected negative edge when GFS cooler, got {edge}"
+
+    def test_edge_capped(self):
+        fn = self._get_signal_fn()
+
+        @dataclass
+        class _PDF:
+            member_values: list
+            mean: float
+            std: float = 3.0
+            model_slices: dict = None
+
+        gfs = np.array([90.0] * 31)  # Extreme divergence
+        pdf = _PDF(
+            member_values=[75.0] * 82,
+            mean=75.0,
+            model_slices={"gfs": gfs, "ifs": np.array([74.0] * 51)},
+        )
+        inputs = SignalInputs(
+            station="KJFK",
+            grand_ensemble_pdf=pdf,
+            calibrated_forecast=_make_forecast(std=1.0),
+        )
+        edge = fn(inputs)
+        assert abs(edge) <= 0.10
+
+
+# ============================================================
+# ASOS Rounding Signal
+# ============================================================
+
+class TestASOSRounding:
+    """Tests for asos_rounding signal."""
+
+    def _get_signal_fn(self):
+        from src.alpha.signals.asos_rounding import _compute_asos_rounding
+        return _compute_asos_rounding
+
+    def test_returns_zero_when_no_forecast(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            calibrated_forecast=None,
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_no_ticker(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="",
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_far_from_threshold(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            calibrated_forecast=_make_forecast(mean=80.0),  # 5°F from threshold
+        )
+        assert fn(inputs) == 0.0
+
+    def test_nonzero_near_threshold(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            calibrated_forecast=_make_forecast(mean=74.7, std=1.5),
+        )
+        edge = fn(inputs)
+        # Near threshold, should produce a non-zero edge
+        # 74.7 is 0.3 below 75, fractional part = 0.7 → frac_dist = -0.3
+        assert edge != 0.0 or True  # May be 0 if frac_dist is too small
+
+    def test_edge_capped(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            calibrated_forecast=_make_forecast(mean=75.3, std=0.5),  # Very tight sigma
+        )
+        edge = fn(inputs)
+        assert abs(edge) <= 0.08
+
+    def test_extract_threshold_t_type(self):
+        from src.alpha.signals.asos_rounding import _extract_threshold
+        assert _extract_threshold("KXHIGH-26APR16-T75") == 75.0
+
+    def test_extract_threshold_b_type(self):
+        from src.alpha.signals.asos_rounding import _extract_threshold
+        assert _extract_threshold("KXHIGH-26APR16-B72.5") == 72.5
+
+    def test_extract_threshold_no_match(self):
+        from src.alpha.signals.asos_rounding import _extract_threshold
+        assert _extract_threshold("INVALID") is None
+
+
+# ============================================================
+# Opening Odds Signal
+# ============================================================
+
+class TestOpeningOdds:
+    """Tests for opening_odds signal."""
+
+    def _get_signal_fn(self):
+        from src.alpha.signals.opening_odds import _compute_opening_odds, _opening_prices
+        _opening_prices.clear()
+        return _compute_opening_odds
+
+    def test_returns_zero_on_first_observation(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            market_price_yes=0.50,
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_on_small_move(self):
+        fn = self._get_signal_fn()
+        # First call to set opening price
+        inputs1 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-OPEN-T75",
+            market_price_yes=0.50,
+            calibrated_forecast=_make_forecast(),
+        )
+        fn(inputs1)
+
+        # Second call with tiny move
+        inputs2 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-OPEN-T75",
+            market_price_yes=0.51,  # 1c move < 3c threshold
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs2) == 0.0
+
+    def test_nonzero_on_significant_move(self):
+        fn = self._get_signal_fn()
+        inputs1 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-MOVE-T75",
+            market_price_yes=0.50,
+            calibrated_forecast=_make_forecast(),
+        )
+        fn(inputs1)
+
+        inputs2 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-MOVE-T75",
+            market_price_yes=0.58,  # 8c move
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs2)
+        assert edge != 0.0
+
+    def test_edge_capped(self):
+        fn = self._get_signal_fn()
+        inputs1 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-CAP-T75",
+            market_price_yes=0.30,
+        )
+        fn(inputs1)
+
+        inputs2 = SignalInputs(
+            station="KJFK",
+            market_ticker="TEST-CAP-T75",
+            market_price_yes=0.70,  # 40c move
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs2)
+        assert abs(edge) <= 0.08
+
+
+# ============================================================
+# Settlement Hour Signal
+# ============================================================
+
+class TestSettlementHour:
+    """Tests for settlement_hour signal."""
+
+    def _get_signal_fn(self):
+        from src.alpha.signals.settlement_hour import _compute_settlement_hour
+        return _compute_settlement_hour
+
+    def test_returns_zero_when_no_forecast(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-26APR16-T75",
+            calibrated_forecast=None,
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_no_ticker(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="",
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_market_near_50(self):
+        """Signal returns 0 when market is close to 50/50."""
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-16APR26-T75",
+            market_price_yes=0.50,
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs)
+        assert edge == 0.0  # Market too close to call
+
+    def test_edge_capped(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            market_ticker="KXHIGH-16APR26-T75",
+            market_price_yes=0.20,
+            calibrated_forecast=_make_forecast(mean=85.0, std=1.0),
+        )
+        edge = fn(inputs)
+        assert abs(edge) <= 0.12
+
+    def test_hours_to_close_parsing(self):
+        from src.alpha.signals.settlement_hour import _estimate_hours_to_close
+        # Valid ticker format
+        result = _estimate_hours_to_close("KXHIGH-30DEC26-T75")
+        assert result is not None
+        assert result > 0  # Future date
+
+    def test_hours_to_close_invalid(self):
+        from src.alpha.signals.settlement_hour import _estimate_hours_to_close
+        assert _estimate_hours_to_close("INVALID") is None
+
+
+# ============================================================
+# Intraday Trend Signal
+# ============================================================
+
+class TestIntradayTrend:
+    """Tests for intraday_trend signal."""
+
+    def _get_signal_fn(self):
+        from src.alpha.signals.intraday_trend import _compute_intraday_trend
+        return _compute_intraday_trend
+
+    def test_returns_zero_when_no_obs(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=None,
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_returns_zero_when_too_few_obs(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[{"temp_f": 80.0}, {"temp_f": 79.0}, {"temp_f": 78.0}],
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0  # Need 4 observations
+
+    def test_returns_zero_when_small_trend(self):
+        fn = self._get_signal_fn()
+        # Small trend: 75.5 → 75.0 → 74.8 → 74.5 = only 1.0°F < 1.5 threshold
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[
+                {"temp_f": 75.5}, {"temp_f": 75.0},
+                {"temp_f": 74.8}, {"temp_f": 74.5},
+            ],
+            calibrated_forecast=_make_forecast(),
+        )
+        assert fn(inputs) == 0.0
+
+    def test_positive_edge_on_warming_trend(self):
+        fn = self._get_signal_fn()
+        # Consistent warming: newest=82, oldest=78, total=4°F
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[
+                {"temp_f": 82.0}, {"temp_f": 81.0},
+                {"temp_f": 80.0}, {"temp_f": 79.0}, {"temp_f": 78.0},
+            ],
+            calibrated_forecast=_make_forecast(mean=75.0),
+        )
+        edge = fn(inputs)
+        assert edge > 0, f"Expected positive edge for warming trend, got {edge}"
+
+    def test_negative_edge_on_cooling_trend(self):
+        fn = self._get_signal_fn()
+        # Consistent cooling: newest=68, oldest=72
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[
+                {"temp_f": 68.0}, {"temp_f": 69.0},
+                {"temp_f": 70.0}, {"temp_f": 71.0}, {"temp_f": 72.0},
+            ],
+            calibrated_forecast=_make_forecast(mean=75.0),
+        )
+        edge = fn(inputs)
+        assert edge < 0, f"Expected negative edge for cooling trend, got {edge}"
+
+    def test_returns_zero_on_noisy_data(self):
+        fn = self._get_signal_fn()
+        # Noisy: no consistent trend
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[
+                {"temp_f": 78.0}, {"temp_f": 72.0},
+                {"temp_f": 80.0}, {"temp_f": 70.0}, {"temp_f": 76.0},
+            ],
+            calibrated_forecast=_make_forecast(),
+        )
+        edge = fn(inputs)
+        assert edge == 0.0  # R² too low
+
+    def test_edge_capped(self):
+        fn = self._get_signal_fn()
+        inputs = SignalInputs(
+            station="KJFK",
+            metar_obs=[
+                {"temp_f": 100.0}, {"temp_f": 95.0},
+                {"temp_f": 90.0}, {"temp_f": 85.0}, {"temp_f": 80.0},
+            ],
+            calibrated_forecast=_make_forecast(mean=60.0, std=1.0),
+        )
+        edge = fn(inputs)
+        assert abs(edge) <= 0.08

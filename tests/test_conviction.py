@@ -320,3 +320,85 @@ class TestConvictionScorerSides:
         )
         # For NO side, we negate the raw_edge, so abs(-(-0.10)) = 0.10
         assert result.raw_edge == 0.10
+
+
+class TestConvictionScorerModelEdgeFormula:
+    """Test the updated model edge scoring formula."""
+
+    def test_large_edge_scores_high(self):
+        """A 67.9% edge (67.9 cents) should produce a score above 75 for MIA."""
+        scorer = ConvictionScorer()
+        result = scorer.score(
+            raw_edge=0.679,
+            confidence=0.0,
+            market_price_yes=0.20,
+            city="MIA",
+            side="YES",
+            local_hour=10,
+            emos_crps=1.5,
+            ensemble_std=1.8,
+            forecast_age_minutes=15,
+            historical_win_rate=None,
+        )
+        # model_edge should be 100 (capped) → 60 points (60% weight)
+        assert result.model_edge_score == 100.0
+        # Total should be >= 75 for MIA
+        assert result.total_score >= 75, (
+            f"Expected score >= 75 for MIA with 67.9% edge, got {result.total_score}"
+        )
+        assert result.passes_conviction is True
+
+    def test_moderate_edge_scales_appropriately(self):
+        """An 8% edge should score around 75-80 on model_edge component."""
+        scorer = ConvictionScorer()
+        result = scorer.score(
+            raw_edge=0.08,
+            confidence=0.0,
+            market_price_yes=0.50,
+            city="CHI",
+            side="YES",
+        )
+        # 50 + 0.08*200 + 0.08^0.5*40 = 50 + 16 + 11.3 = 77.3
+        assert 70 <= result.model_edge_score <= 85
+
+    def test_small_edge_scores_low(self):
+        """A 3% edge should score around 60-65 on model_edge component."""
+        scorer = ConvictionScorer()
+        result = scorer.score(
+            raw_edge=0.03,
+            confidence=0.0,
+            market_price_yes=0.50,
+            city="CHI",
+            side="YES",
+        )
+        assert 55 <= result.model_edge_score <= 70
+
+    def test_zero_edge_scores_zero(self):
+        scorer = ConvictionScorer()
+        result = scorer.score(
+            raw_edge=0.0,
+            confidence=0.0,
+            market_price_yes=0.50,
+            city="CHI",
+            side="YES",
+        )
+        assert result.model_edge_score == 0.0
+
+    def test_weights_still_sum_to_one(self):
+        """Updated weights must still sum to 1.0."""
+        total = (
+            WEIGHT_MODEL_EDGE
+            + WEIGHT_SIGNAL_AGREEMENT
+            + WEIGHT_TIME_OF_DAY
+            + WEIGHT_DATA_QUALITY
+            + WEIGHT_HISTORICAL_WR
+        )
+        assert abs(total - 1.0) < 1e-10
+
+    def test_model_edge_weight_is_60(self):
+        """Model edge weight should be 0.60 after rebalancing."""
+        assert WEIGHT_MODEL_EDGE == 0.60
+
+    def test_signal_agreement_weight_is_10(self):
+        """Signal agreement weight should be 0.10 after rebalancing."""
+        assert WEIGHT_SIGNAL_AGREEMENT == 0.10

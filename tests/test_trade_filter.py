@@ -27,7 +27,7 @@ class TestTradeFilterConstants:
         assert MAX_CONCURRENT_POSITIONS == 5
 
     def test_max_brackets_per_city_date(self):
-        assert MAX_BRACKETS_PER_CITY_DATE == 2
+        assert MAX_BRACKETS_PER_CITY_DATE == 3
 
     def test_max_cost_per_contract(self):
         assert MAX_COST_PER_CONTRACT == 85
@@ -181,7 +181,8 @@ class TestFilterLayer3BracketLimit:
         )
         assert result.passed is True
 
-    def test_third_bracket_rejected(self):
+    def test_third_bracket_passes(self):
+        """Third bracket now passes (limit raised to 3)."""
         f = TradeFilter()
         result = f.filter(
             ticker="KXHIGHCHI-26APR16-B75",
@@ -191,6 +192,20 @@ class TestFilterLayer3BracketLimit:
             market_price_yes=0.50,
             bankroll_cents=14100,
             city_date_brackets={"CHI:26APR16": 2},
+        )
+        assert result.passed is True
+
+    def test_fourth_bracket_rejected(self):
+        """Fourth bracket should be rejected (limit is 3)."""
+        f = TradeFilter()
+        result = f.filter(
+            ticker="KXHIGHCHI-26APR16-B75",
+            city="CHI",
+            side="YES",
+            raw_edge=0.12,
+            market_price_yes=0.50,
+            bankroll_cents=14100,
+            city_date_brackets={"CHI:26APR16": 3},
         )
         assert result.passed is False
         assert result.rejected_by == "bracket_limit"

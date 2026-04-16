@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     # --- Position Limits ---
     MAX_CONCURRENT_POSITIONS: int = 5
-    MAX_BRACKETS_PER_CITY_DATE: int = 2
+    MAX_BRACKETS_PER_CITY_DATE: int = 3
     MAX_COST_PER_CONTRACT: int = 85  # cents
     MIN_CONTRACTS: int = 5
     DAILY_DEPLOY_CAP_PCT: float = 0.70

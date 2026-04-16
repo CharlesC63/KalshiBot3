@@ -322,3 +322,79 @@ class TestKellySizerRiskControls:
         assert result.contracts == 5
         assert not any("CAPPED" in r for r in result.risk_controls_applied)
         assert not any("BLOCKED" in r for r in result.risk_controls_applied)
+
+
+class TestAlphaBlendedKelly:
+    """Test that alpha edge blending adjusts p_yes before Kelly sizing.
+
+    The orchestrator applies: p_adjusted = p_model + 0.3 * alpha_edge
+    Then passes p_adjusted to Kelly. These tests verify the math.
+    """
+
+    def test_alpha_blend_increases_p_yes(self):
+        """Positive alpha edge should increase p_adjusted and favour YES."""
+        sizer = KellySizer()
+        p_model = 0.50
+        alpha_edge = 0.10
+        alpha_weight = 0.3
+        p_adjusted = max(0.01, min(0.99, p_model + alpha_weight * alpha_edge))
+        assert p_adjusted == pytest.approx(0.53, abs=0.001)
+
+        result = sizer.compute_single_bet_kelly(
+            p_yes=p_adjusted, market_price_yes=0.50
+        )
+        # With p=0.53 vs market=0.50, should have YES edge
+        assert result.best_side == "YES"
+        assert result.edge_cents > 0
+
+    def test_alpha_blend_decreases_p_yes(self):
+        """Negative alpha edge should decrease p_adjusted and favour NO."""
+        sizer = KellySizer()
+        p_model = 0.50
+        alpha_edge = -0.10
+        alpha_weight = 0.3
+        p_adjusted = max(0.01, min(0.99, p_model + alpha_weight * alpha_edge))
+        assert p_adjusted == pytest.approx(0.47, abs=0.001)
+
+        result = sizer.compute_single_bet_kelly(
+            p_yes=p_adjusted, market_price_yes=0.50
+        )
+        assert result.best_side == "NO"
+        assert result.edge_cents > 0
+
+    def test_alpha_blend_clamped_high(self):
+        """p_adjusted should be clamped to [0.01, 0.99]."""
+        p_model = 0.95
+        alpha_edge = 0.30
+        alpha_weight = 0.3
+        p_adjusted = max(0.01, min(0.99, p_model + alpha_weight * alpha_edge))
+        assert p_adjusted == 0.99
+
+    def test_alpha_blend_clamped_low(self):
+        """p_adjusted should be clamped to [0.01, 0.99]."""
+        p_model = 0.05
+        alpha_edge = -0.30
+        alpha_weight = 0.3
+        p_adjusted = max(0.01, min(0.99, p_model + alpha_weight * alpha_edge))
+        assert p_adjusted == 0.01
+
+    def test_alpha_blend_zero_edge_no_change(self):
+        """Zero alpha edge should not modify p_yes."""
+        p_model = 0.55
+        alpha_edge = 0.0
+        alpha_weight = 0.3
+        p_adjusted = max(0.01, min(0.99, p_model + alpha_weight * alpha_edge))
+        assert p_adjusted == pytest.approx(0.55)
+
+    def test_alpha_blend_affects_kelly_fraction(self):
+        """Alpha blend should produce different Kelly fractions than raw p_yes."""
+        sizer = KellySizer()
+        raw_result = sizer.compute_single_bet_kelly(
+            p_yes=0.55, market_price_yes=0.42
+        )
+        blended_result = sizer.compute_single_bet_kelly(
+            p_yes=0.55 + 0.3 * 0.08, market_price_yes=0.42  # p_adjusted=0.574
+        )
+        # Blended should have more YES edge
+        assert blended_result.f_yes > raw_result.f_yes
+        assert blended_result.edge_cents > raw_result.edge_cents

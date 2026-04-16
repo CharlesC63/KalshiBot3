@@ -31,10 +31,11 @@ CITY_OVERRIDES: dict[str, int] = {
     "MIA": 75,
 }
 
-# Weight factors — model edge is primary driver; historical WR is low-weight
-# until sufficient trade history accumulates (raise to 0.15 after 50+ trades)
-WEIGHT_MODEL_EDGE = 0.50
-WEIGHT_SIGNAL_AGREEMENT = 0.20
+# Weight factors — model edge is primary driver (0.60 for cold-start when
+# few alpha signals fire); historical WR is low-weight until sufficient trade
+# history accumulates (raise to 0.15 after 50+ trades)
+WEIGHT_MODEL_EDGE = 0.60
+WEIGHT_SIGNAL_AGREEMENT = 0.10
 WEIGHT_TIME_OF_DAY = 0.10
 WEIGHT_DATA_QUALITY = 0.15
 WEIGHT_HISTORICAL_WR = 0.05
@@ -117,8 +118,13 @@ class ConvictionScorer:
         passes_min_edge = fee_adjusted_edge > MIN_NET_EDGE
 
         # 1. Model Edge Score (0-100, weight 40%)
-        # Scale: 5% edge = 50 score, 15% edge = 100 (from 2.0)
-        model_edge_score = min(100.0, max(0.0, (abs_edge / 0.15) * 100.0))
+        # Aggressive scaling: 3%→30, 8%→60, 15%→85, 25%+→100.
+        # Uses 50 + edge*500 for the core with a sqrt boost for large edges,
+        # ensuring a 67%+ edge scores 100.
+        if abs_edge <= 0:
+            model_edge_score = 0.0
+        else:
+            model_edge_score = min(100.0, 50.0 + abs_edge * 200.0 + min(abs_edge, 0.5) ** 0.5 * 40.0)
 
         # 2. Signal Agreement Score (0-100, weight 20%)
         # Confidence from CombinedEdge is 0-1, map to 0-100

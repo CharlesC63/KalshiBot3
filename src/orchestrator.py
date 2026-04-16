@@ -245,6 +245,10 @@ class KalshiBotOrchestrator:
         self._ORDER_COOLDOWN_SECS = 120  # min seconds between orders on same ticker
         self._STARTUP_WARMUP_SECS = 30   # wait for WS snapshots before trading
 
+        # Log dedup: only log the first rejection per ticker per 60-second window
+        self._rejection_log_times: dict[str, float] = {}  # ticker -> monotonic time
+        self._REJECTION_LOG_INTERVAL = 60.0
+
         # Cached forecasts per (station, target)
         self._forecasts: dict[tuple[str, str], CalibratedForecast] = {}
 
@@ -422,9 +426,14 @@ class KalshiBotOrchestrator:
         )
         ctx.last_settlement_prob = settlement
 
-        # Step 4: Kelly sizing (basic — to determine side and edge)
+        # Step 4: Blend alpha edge into settlement probability, then Kelly
+        alpha_weight = 0.3
+        alpha_edge = combined.raw_edge if combined else 0.0
+        p_adjusted = settlement.p_yes + alpha_weight * alpha_edge
+        p_adjusted = max(0.01, min(0.99, p_adjusted))
+
         kelly_result = self.kelly_sizer.compute_single_bet_kelly(
-            p_yes=settlement.p_yes,
+            p_yes=p_adjusted,
             market_price_yes=market_price_yes,
             kelly_fraction=settings.KELLY_FRACTION,
         )
@@ -475,12 +484,16 @@ class KalshiBotOrchestrator:
             )
 
             if not conviction.passes_conviction:
-                logger.info(
-                    f"CONVICTION REJECT: {ticker} score={conviction.total_score:.0f} "
-                    f"min={conviction.min_conviction_for_city} "
-                    f"edge={conviction.fee_adjusted_edge:.1%} "
-                    f"passes_edge={conviction.passes_min_edge}"
-                )
+                _now_mono = time.monotonic()
+                _last_log = self._rejection_log_times.get(ticker, 0)
+                if (_now_mono - _last_log) >= self._REJECTION_LOG_INTERVAL:
+                    logger.info(
+                        f"CONVICTION REJECT: {ticker} score={conviction.total_score:.0f} "
+                        f"min={conviction.min_conviction_for_city} "
+                        f"edge={conviction.fee_adjusted_edge:.1%} "
+                        f"passes_edge={conviction.passes_min_edge}"
+                    )
+                    self._rejection_log_times[ticker] = _now_mono
                 ctx.state = MarketState.MONITORING
             else:
                 # 5b. Apply trade filter
@@ -496,10 +509,14 @@ class KalshiBotOrchestrator:
                 )
 
                 if not filter_result.passed:
-                    logger.info(
-                        f"FILTER REJECT: {ticker} by={filter_result.rejected_by} "
-                        f"reason={filter_result.rejection_reason}"
-                    )
+                    _now_mono = time.monotonic()
+                    _last_log = self._rejection_log_times.get(ticker, 0)
+                    if (_now_mono - _last_log) >= self._REJECTION_LOG_INTERVAL:
+                        logger.info(
+                            f"FILTER REJECT: {ticker} by={filter_result.rejected_by} "
+                            f"reason={filter_result.rejection_reason}"
+                        )
+                        self._rejection_log_times[ticker] = _now_mono
                     ctx.state = MarketState.MONITORING
                 else:
                     # 5c. Check risk controls

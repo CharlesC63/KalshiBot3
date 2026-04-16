@@ -135,8 +135,10 @@ def fetch_ensemble(
     import requests_cache
     from retry_requests import retry
 
-    # Set up cached + retrying session for reliability
-    cache_session = requests_cache.CachedSession(".cache", expire_after=1800)  # 30 min cache
+    # Set up cached + retrying session for reliability (10s timeout)
+    cache_session = requests_cache.CachedSession(
+        ".cache", expire_after=1800, timeout=10,
+    )  # 30 min cache, 10s timeout
     retry_session = retry(cache_session, retries=3, backoff_factor=0.5)
     om = openmeteo_requests.Client(session=retry_session)
 
@@ -236,40 +238,50 @@ def fetch_ensemble(
         logger.warning(f"HRRR fetch failed for {station_icao}: {e}")
 
     # --- NBM (National Blend of Models) ---
+    # NOTE: Open-Meteo removed/renamed the "nbm_conus" model (gives 400 error).
+    # We try nbm_conus first, then fall back to gfs_seamless for the NWS baseline.
     nbm_max = pd.Series(dtype=float)
     nbm_min = pd.Series(dtype=float)
     logger.debug(f"Fetching NBM for {station_icao}")
-    try:
-        nbm_params = {
-            "latitude": lat,
-            "longitude": lon,
-            "daily": ["temperature_2m_max", "temperature_2m_min"],
-            "models": "nbm_conus",
-            "forecast_days": forecast_days,
-            "apikey": settings.OPEN_METEO_API_KEY,
-        }
-        nbm_responses = om.weather_api(
-            "https://api.open-meteo.com/v1/forecast", params=nbm_params
-        )
-        if nbm_responses:
-            resp = nbm_responses[0]
-            daily = resp.Daily()
-            dates = pd.date_range(
-                start=pd.to_datetime(daily.Time(), unit="s", utc=True),
-                end=pd.to_datetime(daily.TimeEnd(), unit="s", utc=True),
-                freq=pd.Timedelta(seconds=daily.Interval()),
-                inclusive="left",
+    _nbm_models_to_try = ["nbm_conus", "gfs_seamless"]
+    for nbm_model in _nbm_models_to_try:
+        try:
+            nbm_params = {
+                "latitude": lat,
+                "longitude": lon,
+                "daily": ["temperature_2m_max", "temperature_2m_min"],
+                "models": nbm_model,
+                "forecast_days": forecast_days,
+                "apikey": settings.OPEN_METEO_API_KEY,
+            }
+            nbm_responses = om.weather_api(
+                "https://api.open-meteo.com/v1/forecast", params=nbm_params
             )
-            nbm_max = pd.Series(
-                _celsius_to_fahrenheit(daily.Variables(0).ValuesAsNumpy()),
-                index=dates.date,
-            )
-            nbm_min = pd.Series(
-                _celsius_to_fahrenheit(daily.Variables(1).ValuesAsNumpy()),
-                index=dates.date,
-            )
-    except Exception as e:
-        logger.warning(f"NBM fetch failed for {station_icao}: {e}")
+            if nbm_responses:
+                resp = nbm_responses[0]
+                daily = resp.Daily()
+                dates = pd.date_range(
+                    start=pd.to_datetime(daily.Time(), unit="s", utc=True),
+                    end=pd.to_datetime(daily.TimeEnd(), unit="s", utc=True),
+                    freq=pd.Timedelta(seconds=daily.Interval()),
+                    inclusive="left",
+                )
+                nbm_max = pd.Series(
+                    _celsius_to_fahrenheit(daily.Variables(0).ValuesAsNumpy()),
+                    index=dates.date,
+                )
+                nbm_min = pd.Series(
+                    _celsius_to_fahrenheit(daily.Variables(1).ValuesAsNumpy()),
+                    index=dates.date,
+                )
+                if nbm_model != "nbm_conus":
+                    logger.info(f"NBM fetch for {station_icao} fell back to {nbm_model}")
+                break  # success
+        except Exception as e:
+            logger.debug(f"NBM model '{nbm_model}' failed for {station_icao}: {e}")
+            continue
+    if nbm_max.empty:
+        logger.warning(f"NBM fetch failed for {station_icao}: all models exhausted")
 
     # --- Combine all ensemble data ---
     if all_frames:
