@@ -76,28 +76,34 @@ class KalshiWSClient:
         """Whether the WebSocket is currently connected."""
         return self._ws is not None and self._running
 
-    def _build_ws_url(self) -> str:
-        """Build the authenticated WebSocket URL with RSA-PSS signature."""
+    def _build_auth_headers(self) -> dict[str, str]:
+        """Build authentication headers for WebSocket handshake.
+
+        Kalshi requires auth via HTTP headers (not query params):
+        - KALSHI-ACCESS-KEY: API key ID
+        - KALSHI-ACCESS-SIGNATURE: RSA-PSS signature of timestamp+GET+path
+        - KALSHI-ACCESS-TIMESTAMP: Unix timestamp in milliseconds
+        """
         timestamp_ms = int(time.time() * 1000)
         path = "/trade-api/ws/v2"
         signature = _sign_request(timestamp_ms, "GET", path)
 
-        return (
-            f"{settings.KALSHI_WS_URL}"
-            f"?api_key={settings.KALSHI_API_KEY}"
-            f"&signature={signature}"
-            f"&timestamp={timestamp_ms}"
-        )
+        return {
+            "KALSHI-ACCESS-KEY": settings.KALSHI_API_KEY,
+            "KALSHI-ACCESS-SIGNATURE": signature,
+            "KALSHI-ACCESS-TIMESTAMP": str(timestamp_ms),
+        }
 
     async def connect(self) -> None:
-        """Establish WebSocket connection with RSA-PSS authentication."""
+        """Establish WebSocket connection with RSA-PSS authentication via headers."""
         import websockets
 
-        ws_url = self._build_ws_url()
+        auth_headers = self._build_auth_headers()
 
         try:
             self._ws = await websockets.connect(
-                ws_url,
+                settings.KALSHI_WS_URL,
+                additional_headers=auth_headers,
                 ping_interval=30,
                 ping_timeout=10,
                 close_timeout=5,

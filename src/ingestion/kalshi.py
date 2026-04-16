@@ -211,7 +211,7 @@ def _sign_request(
     """Generate RSA-PSS signature for Kalshi API authentication.
 
     Kalshi signs: timestamp_ms + method (uppercase) + path (without query params)
-    Uses RSA-PSS with SHA-256 and maximum salt length.
+    Uses RSA-PSS with SHA-256 and digest-length salt (per Kalshi docs).
     """
     path_without_query = path.split("?")[0]
     message = f"{timestamp_ms}{method.upper()}{path_without_query}"
@@ -220,7 +220,7 @@ def _sign_request(
         message.encode(),
         asym_padding.PSS(
             mgf=asym_padding.MGF1(hashes.SHA256()),
-            salt_length=asym_padding.PSS.MAX_LENGTH,
+            salt_length=asym_padding.PSS.DIGEST_LENGTH,
         ),
         hashes.SHA256(),
     )
