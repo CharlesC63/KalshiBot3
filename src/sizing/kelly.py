@@ -165,8 +165,8 @@ class KellySizer:
     """
 
     # Hard risk limits (never violated)
-    MAX_SINGLE_BET_PCT = 0.02       # 2% of bankroll max per trade
-    MAX_PORTFOLIO_EXPOSURE_PCT = 0.20  # 20% total open risk
+    MAX_SINGLE_BET_PCT = 0.07       # 7% of bankroll max per trade
+    MAX_PORTFOLIO_EXPOSURE_PCT = 0.70  # 70% total open risk
     MIN_EDGE_CENTS = 3.0            # 3c minimum expected edge
     MAX_SPREAD_CENTS = 8.0          # Don't bet in illiquid markets
     MIN_CONTRACTS = 1               # Orders must be at least 1 contract

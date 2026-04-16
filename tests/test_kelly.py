@@ -211,21 +211,21 @@ class TestKellySizerRiskControls:
     """Test risk control application via KellySizer.apply_risk_controls."""
 
     def test_max_single_bet_cap(self):
-        """Verify 2% max single bet hard limit fires."""
+        """Verify 7% max single bet hard limit fires."""
         sizer = KellySizer()
         # Create an order that would be too large
         order = SizedOrder(
             ticker="HIGHNY-T85",
             side="YES",
             price_cents=42,
-            contracts=100,  # 100 * 42c = $42, way over 2% of $1000
+            contracts=200,  # 200 * 42c = $84, way over 7% of $1000
             expected_edge_cents=5.0,
             kelly_fraction=0.10,
         )
         result = sizer.apply_risk_controls(order, bankroll=1000.0, current_exposure=0.0)
 
-        # 2% of $1000 = $20, at 42c/contract => max 47 contracts
-        max_contracts = int(20.0 * 100 / 42)  # = 47
+        # 7% of $1000 = $70, at 42c/contract => max 166 contracts
+        max_contracts = int(70.0 * 100 / 42)  # = 166
         assert result.contracts <= max_contracts
         assert any("CAPPED" in r for r in result.risk_controls_applied)
 
@@ -262,7 +262,7 @@ class TestKellySizerRiskControls:
         assert any("spread" in r.lower() for r in result.risk_controls_applied)
 
     def test_portfolio_exposure_cap(self):
-        """Total exposure > 20% should cap additional orders."""
+        """Total exposure > 70% should cap additional orders."""
         sizer = KellySizer()
         order = SizedOrder(
             ticker="HIGHNY-T85",
@@ -272,12 +272,12 @@ class TestKellySizerRiskControls:
             expected_edge_cents=5.0,
             kelly_fraction=0.05,
         )
-        # Already at 19.8% exposure ($1980 of $10000), trying to add $50 more
-        # Max total = $2000, remaining = $20
+        # Already at 69.8% exposure ($6980 of $10000), trying to add $50 more
+        # Max total = $7000, remaining = $20
         # remaining * 100 / price_cents = 20 * 100 / 50 = 40 contracts
         # 40 contracts * 50c = $20 <= $20 remaining. Correct.
         result = sizer.apply_risk_controls(
-            order, bankroll=10000.0, current_exposure=1980.0,
+            order, bankroll=10000.0, current_exposure=6980.0,
         )
         assert result.contracts == 40  # $20 remaining / $0.50 per contract
         assert result.contracts < 100  # Was reduced from original 100

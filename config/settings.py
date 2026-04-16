@@ -37,8 +37,8 @@ class Settings(BaseSettings):
     NOAA_S3_BUCKET: str = "noaa-hgefs-pds"
 
     # --- Risk Management ---
-    MAX_PORTFOLIO_RISK_PCT: float = 0.02  # 2% max per trade
-    KELLY_FRACTION: float = 0.25  # quarter-Kelly
+    MAX_PORTFOLIO_RISK_PCT: float = 0.07  # 7% max per trade
+    KELLY_FRACTION: float = 0.50  # half-Kelly
     MIN_EDGE_PCT: float = 0.03  # 3 cent minimum edge after costs
 
     # --- EMOS Calibration ---
