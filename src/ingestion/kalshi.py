@@ -346,6 +346,28 @@ def get_market(ticker: str) -> KalshiMarket:
     )
 
 
+def _parse_ob_levels(raw_levels: list) -> list[list[int]]:
+    """Convert orderbook levels to [[price_cents, size], ...] format.
+
+    Kalshi API v2 returns levels as ["0.1200", "2.00"] (dollar strings).
+    Legacy format was [[price_cents, size]] (int pairs).
+    """
+    result = []
+    for level in raw_levels:
+        if isinstance(level, (list, tuple)) and len(level) == 2:
+            price_raw, size_raw = level
+            if isinstance(price_raw, str):
+                # Dollar string format: "0.1200" -> 12 cents
+                price_cents = int(round(float(price_raw) * 100))
+                size = int(round(float(size_raw)))
+            else:
+                # Legacy int format: already in cents
+                price_cents = int(price_raw)
+                size = int(size_raw)
+            result.append([price_cents, size])
+    return result
+
+
 def get_orderbook(ticker: str, depth: int = 10) -> Orderbook:
     """Fetch the current orderbook for a market.
 
@@ -357,13 +379,24 @@ def get_orderbook(ticker: str, depth: int = 10) -> Orderbook:
         Orderbook with bids, asks, mid price, and spread.
     """
     data = _request("GET", f"/markets/{ticker}/orderbook", params={"depth": depth})
-    ob = data.get("orderbook", data)
+
+    # v2 API returns {"orderbook_fp": {"yes_dollars": [...], "no_dollars": [...]}}
+    # Legacy returned {"orderbook": {"yes": [...], "no": [...]}}
+    ob_fp = data.get("orderbook_fp", {})
+    ob_legacy = data.get("orderbook", {})
+
+    if ob_fp:
+        yes_raw = ob_fp.get("yes_dollars", [])
+        no_raw = ob_fp.get("no_dollars", [])
+    else:
+        yes_raw = ob_legacy.get("yes", [])
+        no_raw = ob_legacy.get("no", [])
 
     return Orderbook(
         ticker=ticker,
         timestamp=datetime.utcnow(),
-        yes_bids=ob.get("yes", []),
-        yes_asks=ob.get("no", []),  # Kalshi returns asks as "no" side
+        yes_bids=_parse_ob_levels(yes_raw),
+        yes_asks=_parse_ob_levels(no_raw),
     )
 
 

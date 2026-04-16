@@ -168,12 +168,10 @@ class TestApplyDelta:
             yes_asks=[[52, 10]],
         )
 
-        delta = {
-            "yes": [[50, 20], [49, 7]],  # Update 50, add 49
-            "no": [[52, 0], [53, 15]],    # Remove 52, add 53
-        }
+        yes_raw = [[50, 20], [49, 7]]   # Update 50, add 49
+        no_raw = [[52, 0], [53, 15]]     # Remove 52, add 53
 
-        result = KalshiWSClient._apply_delta(existing, delta)
+        result = KalshiWSClient._apply_delta(existing, yes_raw, no_raw)
         bid_dict = {p: s for p, s in result.yes_bids}
         assert bid_dict[50] == 20
         assert bid_dict[49] == 7

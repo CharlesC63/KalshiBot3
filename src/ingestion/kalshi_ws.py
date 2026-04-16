@@ -25,7 +25,7 @@ from typing import Any, Callable, Awaitable
 from loguru import logger
 
 from config.settings import settings
-from src.ingestion.kalshi import Orderbook, Trade, _sign_request
+from src.ingestion.kalshi import Orderbook, _parse_ob_levels, Trade, _sign_request
 
 
 class KalshiWSClient:
@@ -247,12 +247,16 @@ class KalshiWSClient:
         if not ticker:
             return
 
+        # v2 API may use yes_dollars/no_dollars or yes/no keys
+        yes_raw = data.get("yes_dollars", data.get("yes", []))
+        no_raw = data.get("no_dollars", data.get("no", []))
+
         if msg_type == "orderbook_snapshot":
             orderbook = Orderbook(
                 ticker=ticker,
                 timestamp=datetime.utcnow(),
-                yes_bids=data.get("yes", []),
-                yes_asks=data.get("no", []),
+                yes_bids=_parse_ob_levels(yes_raw),
+                yes_asks=_parse_ob_levels(no_raw),
             )
             self._orderbooks[ticker] = orderbook
         else:
@@ -263,33 +267,35 @@ class KalshiWSClient:
                 orderbook = Orderbook(
                     ticker=ticker,
                     timestamp=datetime.utcnow(),
-                    yes_bids=data.get("yes", []),
-                    yes_asks=data.get("no", []),
+                    yes_bids=_parse_ob_levels(yes_raw),
+                    yes_asks=_parse_ob_levels(no_raw),
                 )
                 self._orderbooks[ticker] = orderbook
             else:
-                orderbook = self._apply_delta(existing, data)
+                orderbook = self._apply_delta(existing, yes_raw, no_raw)
                 self._orderbooks[ticker] = orderbook
 
         await self.on_orderbook(ticker, self._orderbooks[ticker])
 
     @staticmethod
-    def _apply_delta(existing: Orderbook, delta: dict) -> Orderbook:
+    def _apply_delta(existing: Orderbook, yes_raw: list, no_raw: list) -> Orderbook:
         """Apply an orderbook delta to produce an updated orderbook.
 
-        Delta format: each price level in yes/no lists is [price_cents, new_size].
+        Delta format: each price level is [price, new_size] (dollar strings or cent ints).
         If new_size is 0, remove that price level.
         """
         yes_bids = {price: size for price, size in existing.yes_bids}
         yes_asks = {price: size for price, size in existing.yes_asks}
 
-        for price, size in delta.get("yes", []):
+        for level in _parse_ob_levels(yes_raw):
+            price, size = level
             if size == 0:
                 yes_bids.pop(price, None)
             else:
                 yes_bids[price] = size
 
-        for price, size in delta.get("no", []):
+        for level in _parse_ob_levels(no_raw):
+            price, size = level
             if size == 0:
                 yes_asks.pop(price, None)
             else:
