@@ -74,6 +74,8 @@ from src.ingestion.kalshi import (
     Position,
     OrderResponse,
     get_orderbook,
+    discover_markets_for_stations,
+    get_balance,
 )
 from src.ingestion.kalshi_ws import KalshiWSClient
 from src.execution.executor import KalshiExecutor
@@ -251,12 +253,16 @@ class KalshiBotOrchestrator:
         # Initial data fetch
         await self.refresh_forecast_data()
 
+        # Discover active markets and populate market_contexts
+        await self._discover_and_subscribe_markets()
+
         # Schedule periodic tasks
         tasks = [
             asyncio.create_task(self._periodic_forecast_refresh()),
             asyncio.create_task(self._periodic_emos_refit()),
             asyncio.create_task(self._periodic_decay_monitor()),
             asyncio.create_task(self._nightly_alpha_mining()),
+            asyncio.create_task(self._periodic_market_discovery()),
             asyncio.create_task(self._websocket_listener()),
             asyncio.create_task(self._rest_orderbook_bootstrap()),
         ]
@@ -753,6 +759,69 @@ class KalshiBotOrchestrator:
             if upper.startswith(prefix):
                 return icao
         return ""
+
+    # --- Market Discovery ---
+
+    async def _discover_and_subscribe_markets(self) -> None:
+        """Discover active Kalshi weather markets and populate market_contexts."""
+        markets_by_station = discover_markets_for_stations(self.stations)
+
+        new_tickers = []
+        for station, markets in markets_by_station.items():
+            for market in markets:
+                if market.ticker not in self.market_contexts:
+                    self.market_contexts[market.ticker] = MarketContext(
+                        ticker=market.ticker,
+                        station=station,
+                        state=MarketState.MONITORING,
+                    )
+                    new_tickers.append(market.ticker)
+                    logger.info(
+                        f"Discovered market: {market.ticker} ({market.title}) "
+                        f"for {station}"
+                    )
+
+        # Remove expired/closed markets
+        active_tickers: set[str] = set()
+        for markets in markets_by_station.values():
+            for m in markets:
+                active_tickers.add(m.ticker)
+
+        expired = [t for t in self.market_contexts if t not in active_tickers]
+        for t in expired:
+            del self.market_contexts[t]
+            logger.info(f"Removed expired market: {t}")
+
+        # Subscribe new tickers on WebSocket
+        if new_tickers and self._ws_client and self._ws_client.connected:
+            await self._ws_client.subscribe(new_tickers)
+            logger.info(
+                f"Subscribed to {len(new_tickers)} new market tickers via WebSocket"
+            )
+
+        # Fetch account balance
+        try:
+            self.bankroll = get_balance()
+            logger.info(f"Account balance: ${self.bankroll:.2f}")
+        except Exception as e:
+            logger.warning(f"Failed to fetch balance: {e}")
+
+        logger.info(
+            f"Market discovery complete: {len(self.market_contexts)} active markets "
+            f"across {len(markets_by_station)} stations"
+        )
+
+    async def _periodic_market_discovery(self) -> None:
+        """Re-discover markets every 15 minutes to catch new ones."""
+        while not self._shutdown:
+            try:
+                await asyncio.sleep(900)  # 15 minutes
+                await self._discover_and_subscribe_markets()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Market discovery failed: {e}")
+                await asyncio.sleep(300)
 
     # --- Periodic Background Tasks ---
 

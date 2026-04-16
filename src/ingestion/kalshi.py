@@ -545,6 +545,195 @@ def get_balance() -> float:
     return balance_cents / 100.0
 
 
+# --- Market Discovery ---
+
+
+def _parse_market_response(market: dict) -> KalshiMarket:
+    """Parse a market dict from the Kalshi API into a KalshiMarket object.
+
+    Handles both dollar-denominated fields (yes_bid_dollars, yes_ask_dollars)
+    and legacy cent-based fields (yes_bid, yes_ask) as fallback.
+    """
+    close_time = None
+    if market.get("close_time"):
+        close_time = datetime.fromisoformat(
+            market["close_time"].replace("Z", "+00:00")
+        )
+
+    # Dollar-denominated fields (strings like "0.45") — preferred
+    if market.get("yes_bid_dollars") is not None:
+        yes_bid = float(market["yes_bid_dollars"])
+    elif market.get("yes_bid") is not None:
+        yes_bid = market["yes_bid"] / 100.0
+    else:
+        yes_bid = 0.0
+
+    if market.get("yes_ask_dollars") is not None:
+        yes_ask = float(market["yes_ask_dollars"])
+    elif market.get("yes_ask") is not None:
+        yes_ask = market["yes_ask"] / 100.0
+    else:
+        yes_ask = 1.0
+
+    if market.get("last_price_dollars") is not None:
+        last_price = float(market["last_price_dollars"])
+    elif market.get("last_price") is not None:
+        last_price = market["last_price"] / 100.0
+    else:
+        last_price = 0.5
+
+    volume = market.get("volume", 0)
+    if market.get("volume_fp") is not None:
+        try:
+            volume = int(float(market["volume_fp"]))
+        except (ValueError, TypeError):
+            pass
+
+    return KalshiMarket(
+        ticker=market["ticker"],
+        title=market.get("title", ""),
+        status=market.get("status", "unknown"),
+        close_time=close_time,
+        result=market.get("result"),
+        yes_bid=yes_bid,
+        yes_ask=yes_ask,
+        last_price=last_price,
+        volume=volume,
+    )
+
+
+def discover_active_markets(
+    series_prefixes: list[str] | None = None,
+    status: str = "open",
+) -> list[KalshiMarket]:
+    """Discover active weather markets on Kalshi.
+
+    Queries GET /markets for each series ticker prefix, filtering by status.
+    Paginates through all results automatically.
+
+    For each prefix, tries the KX-prefixed series_ticker first (e.g. KXHIGHNY).
+    If that returns 0 results, falls back to the raw prefix (e.g. HIGHNY).
+
+    Args:
+        series_prefixes: Ticker prefixes to search (e.g., ["HIGHNY", "LOWNY"]).
+            If None, uses all prefixes from TICKER_PREFIX_TO_ICAO.
+        status: Market status filter. Default "open" for tradeable markets.
+
+    Returns:
+        List of KalshiMarket objects for all discovered markets.
+    """
+    from src.settlement.intelligence import TICKER_PREFIX_TO_ICAO
+
+    if series_prefixes is None:
+        series_prefixes = list(TICKER_PREFIX_TO_ICAO.keys())
+
+    all_markets: list[KalshiMarket] = []
+    seen_tickers: set[str] = set()
+
+    for prefix in series_prefixes:
+        # Try KX-prefixed first, then raw prefix
+        candidates = [f"KX{prefix}", prefix]
+        found_for_prefix = False
+
+        for series_ticker in candidates:
+            markets = _fetch_series_markets(series_ticker, status)
+            if markets:
+                for m in markets:
+                    if m.ticker not in seen_tickers:
+                        seen_tickers.add(m.ticker)
+                        all_markets.append(m)
+                logger.info(
+                    f"Discovered {len(markets)} markets for series {series_ticker}"
+                )
+                found_for_prefix = True
+                break  # Got results, skip fallback
+
+        if not found_for_prefix:
+            logger.debug(f"No markets found for prefix {prefix}")
+
+    logger.info(f"Total markets discovered: {len(all_markets)}")
+    return all_markets
+
+
+def _fetch_series_markets(series_ticker: str, status: str) -> list[KalshiMarket]:
+    """Fetch all markets for a single series_ticker, handling pagination."""
+    markets: list[KalshiMarket] = []
+    cursor: str | None = None
+
+    while True:
+        params: dict[str, Any] = {
+            "series_ticker": series_ticker,
+            "status": status,
+            "limit": 200,
+        }
+        if cursor:
+            params["cursor"] = cursor
+
+        try:
+            data = _request("GET", "/markets", params=params)
+        except Exception as e:
+            logger.warning(f"Failed to fetch markets for {series_ticker}: {e}")
+            break
+
+        raw_markets = data.get("markets", [])
+        for m in raw_markets:
+            markets.append(_parse_market_response(m))
+
+        cursor = data.get("cursor")
+        if not cursor or not raw_markets:
+            break
+
+    return markets
+
+
+def discover_markets_for_stations(
+    stations: list[str],
+) -> dict[str, list[KalshiMarket]]:
+    """Discover active markets grouped by station ICAO code.
+
+    Args:
+        stations: List of ICAO station codes (e.g., ["KJFK", "KORD"]).
+
+    Returns:
+        Dict mapping station ICAO to list of active KalshiMarket objects.
+    """
+    from src.settlement.intelligence import TICKER_PREFIX_TO_ICAO
+
+    # Build reverse mapping: ICAO -> list of prefixes
+    icao_to_prefixes: dict[str, list[str]] = {}
+    for prefix, icao in TICKER_PREFIX_TO_ICAO.items():
+        if icao in stations:
+            icao_to_prefixes.setdefault(icao, []).append(prefix)
+
+    # Collect prefixes for requested stations
+    prefixes_to_query: list[str] = []
+    for station in stations:
+        prefixes_to_query.extend(icao_to_prefixes.get(station, []))
+
+    if not prefixes_to_query:
+        logger.warning(f"No ticker prefixes found for stations: {stations}")
+        return {s: [] for s in stations}
+
+    # Discover all markets for those prefixes
+    all_markets = discover_active_markets(series_prefixes=prefixes_to_query)
+
+    # Group markets by station using ticker prefix matching
+    result: dict[str, list[KalshiMarket]] = {s: [] for s in stations}
+    for market in all_markets:
+        ticker_upper = market.ticker.upper()
+        for prefix, icao in TICKER_PREFIX_TO_ICAO.items():
+            if icao in stations and ticker_upper.startswith(prefix):
+                result[icao].append(market)
+                break
+
+    for station in stations:
+        count = len(result[station])
+        if count > 0:
+            logger.info(f"Station {station}: {count} active markets")
+
+    return result
+
+
 # --- WebSocket Stream ---
 
 
