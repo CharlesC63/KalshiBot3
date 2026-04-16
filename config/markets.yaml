@@ -1,0 +1,66 @@
+# KalshiBot 3.0 — Active Market Definitions
+#
+# Each market type defines its settlement rules, thresholds, and data sources.
+# Kalshi temperature markets settle on the NWS CLI (Climatological Local Information)
+# report, which compiles ASOS METAR observations at official airport stations.
+#
+# Settlement rules:
+#   - High temp markets: "Will the high temperature at [STATION] exceed X°F on [DATE]?"
+#     Settles YES if CLI-reported daily max >= threshold
+#   - Low temp markets: "Will the low temperature at [STATION] be below X°F on [DATE]?"
+#     Settles YES if CLI-reported daily min <= threshold
+#
+# Key settlement nuances:
+#   1. ASOS reports Celsius rounded to 0.1°C, then converted to °F (creates rounding ambiguity)
+#   2. CLI uses LOCAL STANDARD TIME for day boundaries (not daylight time — a trap for naive bots)
+#   3. The F->C->F rounding pipeline creates a ~1-2°F ambiguity zone around each threshold
+
+market_types:
+  high_temp:
+    description: "Daily maximum temperature exceedance"
+    settlement_source: "NWS_CLI"
+    comparison: "ABOVE"
+    typical_thresholds_f: [32, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110]
+    ticker_pattern: "HIGH{CITY}-{DATE}-T{THRESHOLD}"
+    observation_window: "midnight_lst_to_midnight_lst"
+    notes: >
+      The high temperature is the maximum reading during the local-standard-time day.
+      During DST, the observation window extends by 1 hour (midnight LST = 1:00 AM LDT),
+      which can capture late-night temperatures that naive bots miss.
+
+  low_temp:
+    description: "Daily minimum temperature threshold"
+    settlement_source: "NWS_CLI"
+    comparison: "BELOW"
+    typical_thresholds_f: [0, 10, 20, 25, 30, 32, 40, 50, 60, 70]
+    ticker_pattern: "LOW{CITY}-{DATE}-T{THRESHOLD}"
+    observation_window: "midnight_lst_to_midnight_lst"
+    notes: >
+      The low temperature is the minimum reading during the local-standard-time day.
+      NWS winter minimum forecasts are known to be biased warm by 2-6°F during
+      cold air outbreaks (radiative cooling underestimation).
+
+settlement_rules:
+  rounding:
+    description: >
+      ASOS sensors report in Celsius, rounded to nearest 0.1°C.
+      This is then converted to Fahrenheit and rounded to the nearest integer.
+      Example: 29.44°C = 84.99°F rounds to 85°F. But 29.39°C = 84.90°F rounds to 85°F too.
+      The true boundary for 85°F exceedance is ~29.44°C, not exactly 85°F.
+    ambiguity_zone_f: 1.0
+
+  dst_window:
+    description: >
+      NWS CLI always uses Local Standard Time for the observation day boundary.
+      When DST is active, midnight LST = 1:00 AM local daylight time.
+      This means the observation period extends 25 hours in clock time during DST.
+      Late-night temperatures (midnight-1AM LDT) count toward the CURRENT day, not the next.
+    affects: ["high_temp", "low_temp"]
+
+  nws_bias:
+    description: >
+      The NWS forecast has known systematic biases that create tradeable edge:
+      - Winter min temps: biased warm by 2-6°F in cold high-pressure events
+      - Summer max temps: generally within ±1°F
+      - Transition seasons: variable, station-dependent
+    correction_method: "seasonal_bias_table"

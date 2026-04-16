@@ -1,0 +1,190 @@
+# KalshiBot 3.0 — Top 15 Kalshi Weather Stations
+#
+# Each station maps an ICAO code to the metadata needed for:
+# 1. Ensemble forecast fetching (lat/lon)
+# 2. NWS API calls (office, gridX, gridY)
+# 3. Kalshi market matching (ticker_prefix, city name)
+#
+# Stations are selected based on Kalshi trading volume and liquidity.
+# The NWS CLI report for each ICAO code is the official settlement source.
+
+stations:
+  KJFK:
+    city: "New York City"
+    state: "NY"
+    lat: 40.6399
+    lon: -73.7787
+    nws_office: "OKX"
+    nws_grid_x: 36
+    nws_grid_y: 37
+    ticker_prefix: "HIGHNY"
+    timezone: "America/New_York"
+    region: "northeast"
+
+  KORD:
+    city: "Chicago"
+    state: "IL"
+    lat: 41.9742
+    lon: -87.9073
+    nws_office: "LOT"
+    nws_grid_x: 65
+    nws_grid_y: 76
+    ticker_prefix: "HIGHCHI"
+    timezone: "America/Chicago"
+    region: "midwest"
+
+  KIAH:
+    city: "Houston"
+    state: "TX"
+    lat: 29.9844
+    lon: -95.3414
+    nws_office: "HGX"
+    nws_grid_x: 65
+    nws_grid_y: 97
+    ticker_prefix: "HIGHHOU"
+    timezone: "America/Chicago"
+    region: "south"
+
+  KPHX:
+    city: "Phoenix"
+    state: "AZ"
+    lat: 33.4373
+    lon: -112.0078
+    nws_office: "PSR"
+    nws_grid_x: 159
+    nws_grid_y: 59
+    ticker_prefix: "HIGHPHX"
+    timezone: "America/Phoenix"
+    region: "west"
+
+  KDFW:
+    city: "Dallas"
+    state: "TX"
+    lat: 32.8998
+    lon: -97.0403
+    nws_office: "FWD"
+    nws_grid_x: 80
+    nws_grid_y: 108
+    ticker_prefix: "HIGHDAL"
+    timezone: "America/Chicago"
+    region: "south"
+
+  KDEN:
+    city: "Denver"
+    state: "CO"
+    lat: 39.8561
+    lon: -104.6737
+    nws_office: "BOU"
+    nws_grid_x: 62
+    nws_grid_y: 60
+    ticker_prefix: "HIGHDEN"
+    timezone: "America/Denver"
+    region: "west"
+
+  KATL:
+    city: "Atlanta"
+    state: "GA"
+    lat: 33.6407
+    lon: -84.4277
+    nws_office: "FFC"
+    nws_grid_x: 51
+    nws_grid_y: 88
+    ticker_prefix: "HIGHATL"
+    timezone: "America/New_York"
+    region: "south"
+
+  KLAX:
+    city: "Los Angeles"
+    state: "CA"
+    lat: 33.9425
+    lon: -118.4081
+    nws_office: "LOX"
+    nws_grid_x: 149
+    nws_grid_y: 48
+    ticker_prefix: "HIGHLAX"
+    timezone: "America/Los_Angeles"
+    region: "west"
+
+  KSFO:
+    city: "San Francisco"
+    state: "CA"
+    lat: 37.6213
+    lon: -122.3790
+    nws_office: "MTR"
+    nws_grid_x: 85
+    nws_grid_y: 105
+    ticker_prefix: "HIGHSFO"
+    timezone: "America/Los_Angeles"
+    region: "west"
+
+  KMIA:
+    city: "Miami"
+    state: "FL"
+    lat: 25.7959
+    lon: -80.2870
+    nws_office: "MFL"
+    nws_grid_x: 76
+    nws_grid_y: 50
+    ticker_prefix: "HIGHMIA"
+    timezone: "America/New_York"
+    region: "south"
+
+  KBOS:
+    city: "Boston"
+    state: "MA"
+    lat: 42.3656
+    lon: -71.0096
+    nws_office: "BOX"
+    nws_grid_x: 69
+    nws_grid_y: 76
+    ticker_prefix: "HIGHBOS"
+    timezone: "America/New_York"
+    region: "northeast"
+
+  KSEA:
+    city: "Seattle"
+    state: "WA"
+    lat: 47.4502
+    lon: -122.3088
+    nws_office: "SEW"
+    nws_grid_x: 124
+    nws_grid_y: 67
+    ticker_prefix: "HIGHSEA"
+    timezone: "America/Los_Angeles"
+    region: "west"
+
+  KDCA:
+    city: "Washington DC"
+    state: "DC"
+    lat: 38.8512
+    lon: -77.0402
+    nws_office: "LWX"
+    nws_grid_x: 96
+    nws_grid_y: 74
+    ticker_prefix: "HIGHDCA"
+    timezone: "America/New_York"
+    region: "northeast"
+
+  KMSP:
+    city: "Minneapolis"
+    state: "MN"
+    lat: 44.8848
+    lon: -93.2223
+    nws_office: "MPX"
+    nws_grid_x: 107
+    nws_grid_y: 71
+    ticker_prefix: "HIGHMSP"
+    timezone: "America/Chicago"
+    region: "midwest"
+
+  KLAS:
+    city: "Las Vegas"
+    state: "NV"
+    lat: 36.0840
+    lon: -115.1537
+    nws_office: "VEF"
+    nws_grid_x: 126
+    nws_grid_y: 97
+    ticker_prefix: "HIGHLAS"
+    timezone: "America/Los_Angeles"
+    region: "west"
