@@ -279,12 +279,12 @@ class TestKellySizerRiskControls:
         result = sizer.apply_risk_controls(
             order, bankroll=10000.0, current_exposure=6980.0,
         )
-        assert result.contracts == 40  # $20 remaining / $0.50 per contract
+        assert result.contracts == 25  # $20 remaining / $0.50 = 40, but capped at MAX_CONTRACTS=25
         assert result.contracts < 100  # Was reduced from original 100
         assert any("portfolio" in r.lower() for r in result.risk_controls_applied)
 
     def test_max_contracts_cap(self):
-        """Orders > 100 contracts should be capped."""
+        """Orders > MAX_CONTRACTS should be capped."""
         sizer = KellySizer()
         order = SizedOrder(
             ticker="HIGHNY-T85",
@@ -297,7 +297,7 @@ class TestKellySizerRiskControls:
         result = sizer.apply_risk_controls(
             order, bankroll=1000000.0, current_exposure=0.0,
         )
-        assert result.contracts <= 100
+        assert result.contracts <= sizer.MAX_CONTRACTS
 
     def test_small_edge_not_capped(self):
         """Small legitimate orders should pass through without capping."""

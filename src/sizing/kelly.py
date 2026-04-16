@@ -178,7 +178,7 @@ class KellySizer:
     MIN_EDGE_CENTS = 3.0            # 3c minimum expected edge
     MAX_SPREAD_CENTS = 8.0          # Don't bet in illiquid markets
     MIN_CONTRACTS = 1               # Orders must be at least 1 contract
-    MAX_CONTRACTS = 100             # Price impact limit
+    MAX_CONTRACTS = 25              # Price impact limit (conservative for <$1k accounts)
 
     # Fee constants
     KALSHI_TAKER_FEE = 0.07

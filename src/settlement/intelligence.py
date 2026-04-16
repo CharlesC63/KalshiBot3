@@ -312,9 +312,16 @@ class SettlementIntelligence:
             )
 
         # Step 3: ASOS rounding correction
-        p_rounded = self.apply_asos_rounding_correction(
-            threshold_f, calibrated_forecast,
-        )
+        if structure.comparison == ComparisonType.RANGE and structure.threshold_upper_f is not None:
+            # For bracket markets, compute P(lower <= ASOS_reported <= upper)
+            # using Monte Carlo with the ASOS rounding pipeline
+            p_rounded = self.apply_asos_range_correction(
+                threshold_f, structure.threshold_upper_f, calibrated_forecast,
+            )
+        else:
+            p_rounded = self.apply_asos_rounding_correction(
+                threshold_f, calibrated_forecast,
+            )
         rounding_adj = p_rounded - p_raw
 
         # Step 4: DST observation window
@@ -459,6 +466,47 @@ class SettlementIntelligence:
         n_exceed = np.sum(samples_f_reported >= threshold_f)
         return float(n_exceed / self._mc_n)
 
+    def apply_asos_range_correction(
+        self,
+        lower_f: float,
+        upper_f: float,
+        calibrated_forecast: CalibratedForecast,
+    ) -> float:
+        """Compute P(lower_f <= ASOS_reported <= upper_f) with ASOS rounding.
+
+        For bracket markets (e.g., "73-74°F"), we need the probability that
+        the ASOS-rounded temperature falls within the bracket range.
+
+        Args:
+            lower_f: Lower bound of the bracket (e.g., 73.0).
+            upper_f: Upper bound of the bracket (e.g., 74.0).
+            calibrated_forecast: The EMOS-calibrated Gaussian distribution.
+
+        Returns:
+            Empirical probability P(lower_f <= ASOS_reported <= upper_f).
+        """
+        mu = calibrated_forecast.mu_cal
+        sigma = calibrated_forecast.sigma_cal
+
+        if sigma <= 0:
+            reported = self._asos_round(mu)
+            return 1.0 if lower_f <= reported <= upper_f else 0.0
+
+        # Draw Monte Carlo samples
+        samples_f = self._rng.normal(mu, sigma, size=self._mc_n)
+
+        # Apply ASOS rounding pipeline
+        samples_c = (samples_f - 32.0) * 5.0 / 9.0
+        samples_c_rounded = np.round(samples_c, 1)
+        samples_f_back = samples_c_rounded * 9.0 / 5.0 + 32.0
+        samples_f_reported = np.round(samples_f_back)
+
+        # Count samples within the bracket range
+        n_in_range = np.sum(
+            (samples_f_reported >= lower_f) & (samples_f_reported <= upper_f)
+        )
+        return float(n_in_range / self._mc_n)
+
     @staticmethod
     def _asos_round(temp_f: float) -> float:
         """Apply ASOS rounding to a single Fahrenheit temperature.
@@ -598,6 +646,7 @@ class SettlementIntelligence:
 
         # Defaults
         threshold_f = 0.0
+        threshold_upper_f: Optional[float] = None
         comparison = ComparisonType.ABOVE
         station_icao = ""
         market_type = "high_temp"
@@ -619,13 +668,19 @@ class SettlementIntelligence:
 
             market_type = "high_temp" if hl == "HIGH" else "low_temp"
             if strike_type == "B":
-                # Bracket market: B88.5 means range around 88.5
+                # Bracket market: B88.5 means midpoint of 1°F range
+                # e.g., B73.5 = "73-74°F", B88.5 = "88-89°F"
+                # Lower bound = midpoint - 0.5, upper bound = midpoint + 0.5
                 comparison = ComparisonType.RANGE
+                midpoint = float(threshold_str)
+                threshold_f = midpoint - 0.5   # lower bound (e.g., 73.0)
+                threshold_upper_f = midpoint + 0.5  # upper bound (e.g., 74.0)
             elif hl == "HIGH":
                 comparison = ComparisonType.ABOVE
+                threshold_f = float(threshold_str)
             else:
                 comparison = ComparisonType.BELOW
-            threshold_f = float(threshold_str)
+                threshold_f = float(threshold_str)
 
             # Resolve station from ticker prefix
             prefix = hl + city_code
@@ -693,6 +748,7 @@ class SettlementIntelligence:
             station_icao=station_icao,
             target_date=target_date_parsed,
             market_type=market_type,
+            threshold_upper_f=threshold_upper_f,
         )
 
     @staticmethod
