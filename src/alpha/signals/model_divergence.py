@@ -34,13 +34,25 @@ def _compute_gfs_ecmwf_divergence(inputs: SignalInputs) -> float:
     if pdf is None:
         return 0.0
 
-    members = getattr(pdf, "member_values", None)
-    if members is None or len(members) < 82:
-        return 0.0
-
-    members = np.asarray(members, dtype=np.float64)
-    gfs_members = members[:31]
-    ecmwf_members = members[31:82]
+    # Prefer named model_slices (reliable regardless of DataFrame ordering)
+    model_slices = getattr(pdf, "model_slices", None)
+    if model_slices and "gfs" in model_slices and ("ifs" in model_slices or "aifs" in model_slices):
+        gfs_members = np.asarray(model_slices["gfs"], dtype=np.float64)
+        # Combine IFS and AIFS as "ECMWF" members
+        ecmwf_parts = []
+        if "ifs" in model_slices:
+            ecmwf_parts.append(np.asarray(model_slices["ifs"], dtype=np.float64))
+        if "aifs" in model_slices:
+            ecmwf_parts.append(np.asarray(model_slices["aifs"], dtype=np.float64))
+        ecmwf_members = np.concatenate(ecmwf_parts)
+    else:
+        # Fallback: use hard-coded indices (legacy path)
+        members = getattr(pdf, "member_values", None)
+        if members is None or len(members) < 82:
+            return 0.0
+        members = np.asarray(members, dtype=np.float64)
+        gfs_members = members[:31]
+        ecmwf_members = members[31:82]
 
     gfs_valid = gfs_members[~np.isnan(gfs_members)]
     ecmwf_valid = ecmwf_members[~np.isnan(ecmwf_members)]

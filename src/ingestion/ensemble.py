@@ -103,6 +103,7 @@ class GrandEnsemblePDF:
     p90: float
     prob_above: Callable[[float], float]
     prob_below: Callable[[float], float]
+    model_slices: dict[str, np.ndarray] = field(default_factory=dict)  # per-model member arrays
 
 
 def _celsius_to_fahrenheit(c: float | np.ndarray) -> float | np.ndarray:
@@ -392,12 +393,29 @@ def compute_grand_ensemble_pdf(
     temps_df = ensemble_data.max_temps if target == "max" else ensemble_data.min_temps
 
     all_members = []
+    model_slices: dict[str, np.ndarray] = {}
+
+    # Use explicit model ordering to ensure consistent member indexing
+    CANONICAL_MODEL_ORDER = ["gfs", "ifs", "aifs"]
 
     if not temps_df.empty and valid_date in temps_df.index.get_level_values("valid_date"):
         date_data = temps_df.loc[valid_date]
-        for model in date_data.index.get_level_values("model").unique():
-            model_row = date_data.loc[model]
+        available_models = set(date_data.index.get_level_values("model").unique())
+
+        # First pass: canonical order
+        for model_name in CANONICAL_MODEL_ORDER:
+            if model_name in available_models:
+                model_row = date_data.loc[model_name]
+                members = model_row.dropna().values
+                model_slices[model_name] = np.array(members, dtype=np.float64)
+                all_members.extend(members.tolist())
+                available_models.discard(model_name)
+
+        # Second pass: any remaining models not in canonical order
+        for model_name in sorted(available_models):
+            model_row = date_data.loc[model_name]
             members = model_row.dropna().values
+            model_slices[model_name] = np.array(members, dtype=np.float64)
             all_members.extend(members.tolist())
 
     # If we don't have enough members, pad with available data
@@ -439,4 +457,5 @@ def compute_grand_ensemble_pdf(
         p90=float(percentiles[4]),
         prob_above=prob_above,
         prob_below=prob_below,
+        model_slices=model_slices,
     )

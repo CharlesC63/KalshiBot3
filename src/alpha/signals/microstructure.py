@@ -18,8 +18,9 @@ MIN_FORECAST_SHIFT_F = 0.8
 MAX_EDGE = 0.12
 
 # We track prior forecast means per station to detect shifts.
-# This is a module-level cache updated on each call.
+# Only updated when the forecast actually changes (new timestamp).
 _prior_forecast_means: dict[str, float] = {}
+_forecast_timestamps: dict[str, object] = {}  # station -> last forecast timestamp
 
 
 def _compute_stale_market(inputs: SignalInputs) -> float:
@@ -57,8 +58,19 @@ def _compute_stale_market(inputs: SignalInputs) -> float:
     forecast_mean = float(forecast_mean)
 
     station = inputs.station
+
+    # Only update cache when the forecast has genuinely changed (new timestamp)
+    current_ts = getattr(inputs, "forecast_timestamp", None)
+    prior_ts = _forecast_timestamps.get(station)
     prior_mean = _prior_forecast_means.get(station)
-    _prior_forecast_means[station] = forecast_mean
+
+    if current_ts is not None and current_ts != prior_ts:
+        # Forecast has been refreshed — update the cache
+        _prior_forecast_means[station] = forecast_mean
+        _forecast_timestamps[station] = current_ts
+    elif current_ts is None and prior_mean is None:
+        # First call, no timestamp tracking — seed the cache
+        _prior_forecast_means[station] = forecast_mean
 
     if prior_mean is None:
         return 0.0  # First observation — no shift to measure

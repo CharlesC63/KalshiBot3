@@ -190,22 +190,19 @@ class KellySizer:
         market_price_yes: float,
         kelly_fraction: float = 0.30,
     ) -> KellyResult:
-        """Compute Kelly-optimal fraction of bankroll to bet on YES (or NO).
+        """Compute fee-aware Kelly-optimal fraction for a binary contract.
 
-        For a binary market where YES costs c and pays 100c if it wins:
-            f*_yes = (p - c) / (1 - c)
-            f*_no  = ((1-p) - (1-c)) / (1 - (1-c)) = (c - p) / c
+        Accounts for Kalshi's 7% taker fee on winnings. For a YES buy at
+        cost c, net_win = (1-c) * (1 - fee). For NO buy at cost (1-c),
+        net_win = c * (1 - fee).
 
-        We compute both sides and recommend the one with higher f*.
-        If both are negative (no edge either direction), return PASS.
-
-        The kelly_fraction parameter scales down from full Kelly (default 0.30
-        for 30%-Kelly — more conservative than 2.0's half-Kelly).
+        Kelly formula with fees:
+            f* = (p * net_win - (1-p) * cost) / net_win
 
         Args:
             p_yes: Calibrated probability of YES outcome (0 to 1).
             market_price_yes: Current market price for YES (0 to 1).
-            kelly_fraction: Fraction of full Kelly to use (default 0.25).
+            kelly_fraction: Fraction of full Kelly to use (default 0.30).
 
         Returns:
             KellyResult with both YES and NO fractions and the best side.
@@ -213,30 +210,41 @@ class KellySizer:
         # Clamp inputs
         p_yes = max(0.0, min(1.0, p_yes))
         c = market_price_yes
+        fee_rate = self.KALSHI_TAKER_FEE
 
         # Handle degenerate prices
         if c <= 0.0 or c >= 1.0:
             return KellyResult(breakeven_price=p_yes)
 
-        # YES side: f* = (p - c) / (1 - c)
-        f_yes_full = (p_yes - c) / (1.0 - c)
+        # YES side: cost=c, gross_win=(1-c), net_win=(1-c)*(1-fee)
+        net_win_yes = (1.0 - c) * (1.0 - fee_rate)
+        if net_win_yes > 0:
+            f_yes_full = (p_yes * net_win_yes - (1.0 - p_yes) * c) / net_win_yes
+        else:
+            f_yes_full = -1.0
 
-        # NO side: f* = ((1-p) - (1-c)) / (1 - (1-c)) = (c - p) / c
-        f_no_full = (c - p_yes) / c
+        # NO side: cost=(1-c), gross_win=c, net_win=c*(1-fee)
+        p_no = 1.0 - p_yes
+        net_win_no = c * (1.0 - fee_rate)
+        if net_win_no > 0:
+            f_no_full = (p_no * net_win_no - (1.0 - p_no) * (1.0 - c)) / net_win_no
+        else:
+            f_no_full = -1.0
 
         # Apply fractional Kelly
-        f_yes = f_yes_full * kelly_fraction
-        f_no = f_no_full * kelly_fraction
+        f_yes = max(0.0, f_yes_full) * kelly_fraction
+        f_no = max(0.0, f_no_full) * kelly_fraction
 
-        # Determine best side
+        # Determine best side (based on full Kelly fractions)
         if f_yes_full > 0 and f_yes_full >= f_no_full:
             best_side = "YES"
             best_f = f_yes
-            edge_cents = (p_yes - c) * 100.0
+            # Edge in cents accounts for fee
+            edge_cents = (p_yes * net_win_yes - (1.0 - p_yes) * c) * 100.0
         elif f_no_full > 0 and f_no_full > f_yes_full:
             best_side = "NO"
             best_f = f_no
-            edge_cents = (c - p_yes) * 100.0
+            edge_cents = (p_no * net_win_no - p_yes * (1.0 - c)) * 100.0
         else:
             best_side = "PASS"
             best_f = 0.0

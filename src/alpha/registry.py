@@ -102,6 +102,7 @@ class SignalInputs:
     metar_obs: list | None = None
     nws_forecast: object | None = None  # NWSForecast
     orderbook: Orderbook | None = None
+    forecast_timestamp: object | None = None  # datetime of last forecast refresh
 
 
 @dataclass

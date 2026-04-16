@@ -156,9 +156,11 @@ class TestKellySizerPositiveEdge:
         result = sizer.compute_single_bet_kelly(
             p_yes=0.55, market_price_yes=0.42, kelly_fraction=0.25,
         )
-        # Full Kelly: (0.55 - 0.42) / (1 - 0.42) = 0.2241
-        # Quarter Kelly: 0.2241 * 0.25 = 0.0560
-        expected_full = (0.55 - 0.42) / (1 - 0.42)
+        # Fee-aware Kelly: net_win = (1-0.42)*(1-0.07) = 0.5394
+        # Full Kelly: (0.55*0.5394 - 0.45*0.42) / 0.5394
+        fee_rate = 0.07
+        net_win = (1.0 - 0.42) * (1.0 - fee_rate)
+        expected_full = (0.55 * net_win - 0.45 * 0.42) / net_win
         expected_quarter = expected_full * 0.25
         assert abs(result.f_yes - expected_quarter) < 1e-10
         assert abs(result.best_f - expected_quarter) < 1e-10
@@ -176,9 +178,12 @@ class TestKellySizerNegativeEdge:
     def test_no_edge_cents(self):
         sizer = KellySizer()
         result = sizer.compute_single_bet_kelly(p_yes=0.40, market_price_yes=0.42)
-        # Edge for NO bet: market thinks YES is 42c, we think it's 40c
-        # So NO edge = 42 - 40 = 2 cents
-        assert abs(result.edge_cents - 2.0) < 1e-10
+        # Fee-aware edge for NO bet: p_no=0.60, cost_no=0.58, net_win_no=0.42*0.93=0.3906
+        # edge = (p_no * net_win_no - p_yes * cost_no) * 100
+        fee_rate = 0.07
+        net_win_no = 0.42 * (1.0 - fee_rate)
+        expected_edge = (0.60 * net_win_no - 0.40 * 0.58) * 100.0
+        assert abs(result.edge_cents - expected_edge) < 1e-10
 
 
 class TestKellySizerBreakeven:
@@ -193,7 +198,7 @@ class TestKellySizerBreakeven:
 
 
 class TestKellySizerFraction:
-    """Verify quarter-Kelly is exactly 25% of full Kelly."""
+    """Verify quarter-Kelly is exactly 25% of full Kelly (fee-aware)."""
 
     def test_fraction_scaling(self):
         sizer = KellySizer()
@@ -203,6 +208,7 @@ class TestKellySizerFraction:
         quarter = sizer.compute_single_bet_kelly(
             p_yes=0.55, market_price_yes=0.42, kelly_fraction=0.25,
         )
+        # Fraction scaling still holds since kelly_fraction is a linear multiplier
         assert abs(quarter.f_yes - full.f_yes * 0.25) < 1e-10
         assert abs(quarter.best_f - full.best_f * 0.25) < 1e-10
 

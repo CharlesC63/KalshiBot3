@@ -86,7 +86,7 @@ def _compute_metar_momentum(inputs: SignalInputs) -> float:
         obs_forecast_gap < 0 and trend < 0
     )
 
-    base_edge = 0.03 * gap_z
+    base_edge = 0.03 + 0.025 * gap_z
     if trend_consistent:
         base_edge *= 1.4
 

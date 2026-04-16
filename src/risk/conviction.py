@@ -100,8 +100,15 @@ class ConvictionScorer:
 
         abs_edge = abs(edge)
 
-        # Fee-adjusted edge gate
-        fee_drag = KALSHI_TAKER_FEE * min(market_price_yes, 1.0 - market_price_yes)
+        # Fee-adjusted edge gate: fee is 7% of winnings (complement of cost)
+        # For YES buy at c: fee = 0.07 * (1-c). For NO buy: fee = 0.07 * c.
+        # Use conservative estimate (max fee) when side is ambiguous.
+        if side == "YES":
+            fee_drag = KALSHI_TAKER_FEE * (1.0 - market_price_yes)
+        elif side == "NO":
+            fee_drag = KALSHI_TAKER_FEE * market_price_yes
+        else:
+            fee_drag = KALSHI_TAKER_FEE * max(market_price_yes, 1.0 - market_price_yes)
         fee_adjusted_edge = abs_edge - fee_drag
         passes_min_edge = fee_adjusted_edge > MIN_NET_EDGE
 

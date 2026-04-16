@@ -58,6 +58,7 @@ from src.calibration.emos import (
     EMOSParamStore,
 )
 from src.alpha.registry import AlphaRegistry, SignalInputs
+import src.alpha.signals  # noqa: F401 — triggers auto-registration of all signal modules
 from src.alpha.decay import AlphaDecayMonitor
 from src.alpha.miner import AlphaMiner
 from src.ingestion.ensemble import (
@@ -84,6 +85,7 @@ from src.ingestion.kalshi import (
     get_positions,
 )
 from src.ingestion.kalshi_ws import KalshiWSClient
+from src.ingestion.metar import fetch_recent_metars
 from src.execution.executor import KalshiExecutor
 
 
@@ -246,6 +248,9 @@ class KalshiBotOrchestrator:
         # Cached forecasts per (station, target)
         self._forecasts: dict[tuple[str, str], CalibratedForecast] = {}
 
+        # Cached METAR observations per station
+        self._latest_metar: dict[str, list] = {}
+
         # Real data pipeline — GFS/ECMWF model means and grand ensemble PDFs
         self._gfs_means: dict[str, float] = {}
         self._ecmwf_means: dict[str, float] = {}
@@ -376,9 +381,16 @@ class KalshiBotOrchestrator:
             return
 
         # Step 1: Gather signal inputs
-        forecast = self._forecasts.get((station, "max"))
+        # Determine forecast target from ticker prefix: HIGH→max, LOW→min
+        upper_ticker = ticker.upper()
+        if upper_ticker.startswith("KXLOW") or upper_ticker.startswith("KXLO"):
+            forecast_target = "min"
+        else:
+            forecast_target = "max"
+
+        forecast = self._forecasts.get((station, forecast_target))
         if not forecast:
-            logger.debug(f"No forecast available for {station}, skipping")
+            logger.debug(f"No forecast available for {station}/{forecast_target}, skipping")
             ctx.state = MarketState.MONITORING
             return
 
@@ -390,10 +402,11 @@ class KalshiBotOrchestrator:
             market_ticker=ticker,
             market_price_yes=market_price_yes,
             calibrated_forecast=forecast,
-            metar_obs=None,
+            metar_obs=self._latest_metar.get(station),
             nws_forecast=None,
             orderbook=orderbook,
-            grand_ensemble_pdf=self._grand_pdfs.get((station, "max")),
+            grand_ensemble_pdf=self._grand_pdfs.get((station, forecast_target)),
+            forecast_timestamp=self._last_ensemble_fetch,
         )
 
         # Step 2: Compute combined alpha edge
@@ -427,7 +440,7 @@ class KalshiBotOrchestrator:
             # 5a. Score conviction
             confidence = combined.confidence if combined else 0.5
             emos_crps = None
-            params = self.param_store.load(station=station, target="max")
+            params = self.param_store.load(station=station, target=forecast_target)
             if params:
                 emos_crps = params.crps_score
             ensemble_std = None
@@ -440,13 +453,21 @@ class KalshiBotOrchestrator:
 
             historical_wr = self.risk_state.get_city_win_rate(city) if city else None
 
+            # Compute local hour for the station's timezone
+            station_tz_name = self.settlement_intel._get_station_timezone(station)
+            if station_tz_name:
+                from zoneinfo import ZoneInfo
+                local_hour = datetime.now(ZoneInfo(station_tz_name)).hour
+            else:
+                local_hour = datetime.utcnow().hour
+
             conviction = self.conviction_scorer.score(
                 raw_edge=kelly_result.edge_cents / 100.0,
                 confidence=confidence,
                 market_price_yes=market_price_yes,
                 city=city,
                 side=kelly_result.best_side,
-                local_hour=datetime.utcnow().hour,  # Approximate — ideally local
+                local_hour=local_hour,
                 emos_crps=emos_crps,
                 ensemble_std=ensemble_std,
                 forecast_age_minutes=forecast_age,
@@ -668,6 +689,15 @@ class KalshiBotOrchestrator:
 
             except Exception as e:
                 logger.error(f"Failed to refresh data for {station}: {e}")
+
+        # Fetch latest METAR observations for each station
+        for station in self.stations:
+            try:
+                metars = fetch_recent_metars(station, hours_back=6)
+                if metars:
+                    self._latest_metar[station] = metars
+            except Exception as e:
+                logger.warning(f"METAR fetch failed for {station}: {e}")
 
         self._last_ensemble_fetch = now
         self._last_metar_fetch = now

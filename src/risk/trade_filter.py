@@ -80,7 +80,13 @@ class TradeFilter:
             FilterResult indicating pass/fail and reason.
         """
         # Layer 1: Fee-adjusted edge gate
-        fee_drag = KALSHI_TAKER_FEE * min(market_price_yes, 1.0 - market_price_yes)
+        # Fee is 7% of winnings. For YES buy: fee = 0.07*(1-c). For NO: fee = 0.07*c.
+        if side == "YES":
+            fee_drag = KALSHI_TAKER_FEE * (1.0 - market_price_yes)
+        elif side == "NO":
+            fee_drag = KALSHI_TAKER_FEE * market_price_yes
+        else:
+            fee_drag = KALSHI_TAKER_FEE * max(market_price_yes, 1.0 - market_price_yes)
         net_edge = raw_edge - fee_drag
         if net_edge <= MIN_NET_EDGE:
             return FilterResult(

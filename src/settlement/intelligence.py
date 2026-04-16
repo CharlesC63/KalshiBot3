@@ -319,10 +319,11 @@ class SettlementIntelligence:
                 threshold_f, structure.threshold_upper_f, calibrated_forecast,
             )
         elif structure.comparison == ComparisonType.BELOW:
-            # apply_asos_rounding_correction returns P(ASOS >= threshold).
-            # For BELOW markets, p_yes = P(ASOS < threshold) = 1 - P(ASOS >= threshold).
+            # For BELOW markets, p_yes = P(ASOS <= threshold).
+            # Use strict_inequality=True to get P(ASOS > threshold),
+            # then 1 - P(ASOS > threshold) = P(ASOS <= threshold).
             p_rounded = 1.0 - self.apply_asos_rounding_correction(
-                threshold_f, calibrated_forecast,
+                threshold_f, calibrated_forecast, strict_inequality=True,
             )
         else:
             # ABOVE: p_yes = P(ASOS >= threshold) — directly from MC
@@ -393,7 +394,13 @@ class SettlementIntelligence:
             if structure.comparison == ComparisonType.ABOVE:
                 bias_adj = -bias_correction * pdf_at_threshold
             else:
-                bias_adj = bias_correction * pdf_at_threshold
+                # BELOW: p_yes = P(X < threshold). A shift of delta changes
+                # p_yes by -delta * pdf(threshold). bias_correction = NWS - actual,
+                # so delta = -bias_correction → change = bias_correction * pdf.
+                # But the correct derivation: warm bias (bias_correction < 0) means
+                # actual is colder → P(below) increases → bias_adj must be positive.
+                # -bias_correction * pdf gives +adj for negative bias_correction.
+                bias_adj = -bias_correction * pdf_at_threshold
         else:
             bias_adj = 0.0
 
@@ -418,6 +425,7 @@ class SettlementIntelligence:
         self,
         threshold_f: float,
         calibrated_forecast: CalibratedForecast,
+        strict_inequality: bool = False,
     ) -> float:
         """Compute P(observed_f >= threshold_f) accounting for ASOS rounding.
 
@@ -444,9 +452,12 @@ class SettlementIntelligence:
         Args:
             threshold_f: The threshold in Fahrenheit (e.g., 85).
             calibrated_forecast: The EMOS-calibrated Gaussian distribution.
+            strict_inequality: If True, use strict > instead of >=. Used for
+                BELOW markets so that 1 - P(ASOS > threshold) = P(ASOS <= threshold).
 
         Returns:
-            Empirical probability P(ASOS_reported >= threshold_f).
+            Empirical probability P(ASOS_reported >= threshold_f) (or P(> threshold_f)
+            if strict_inequality=True).
         """
         mu = calibrated_forecast.mu_cal
         sigma = calibrated_forecast.sigma_cal
@@ -454,6 +465,8 @@ class SettlementIntelligence:
         if sigma <= 0:
             # Degenerate: point mass
             reported = self._asos_round(mu)
+            if strict_inequality:
+                return 1.0 if reported > threshold_f else 0.0
             return 1.0 if reported >= threshold_f else 0.0
 
         # Draw Monte Carlo samples from the calibrated distribution
@@ -470,7 +483,10 @@ class SettlementIntelligence:
         samples_f_reported = np.round(samples_f_back)
 
         # Count exceedances
-        n_exceed = np.sum(samples_f_reported >= threshold_f)
+        if strict_inequality:
+            n_exceed = np.sum(samples_f_reported > threshold_f)
+        else:
+            n_exceed = np.sum(samples_f_reported >= threshold_f)
         return float(n_exceed / self._mc_n)
 
     def apply_asos_range_correction(
