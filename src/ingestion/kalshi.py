@@ -88,13 +88,15 @@ class Orderbook:
     mid_price: float = 0.0
     spread_cents: float = 0.0
     depth_imbalance: float = 0.0
+    best_bid: int | None = None
+    best_ask: int | None = None
 
     def __post_init__(self):
         if self.yes_bids and self.yes_asks:
-            best_bid = self.yes_bids[0][0]
-            best_ask = self.yes_asks[0][0]
-            self.mid_price = (best_bid + best_ask) / 2.0
-            self.spread_cents = best_ask - best_bid
+            self.best_bid = self.yes_bids[0][0]
+            self.best_ask = self.yes_asks[0][0]
+            self.mid_price = (self.best_bid + self.best_ask) / 2.0
+            self.spread_cents = self.best_ask - self.best_bid
 
             total_bid = sum(s for _, s in self.yes_bids)
             total_ask = sum(s for _, s in self.yes_asks)

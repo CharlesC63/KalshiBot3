@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from loguru import logger
 
 # Add project root to path
@@ -139,6 +140,76 @@ def generate_quality_report(
     return "\n".join(lines)
 
 
+def _fetch_real_observations(
+    station: str,
+    start_date: date,
+    end_date: date,
+    expected_days: int,
+) -> dict[str, np.ndarray | None]:
+    """Fetch real METAR observations from IEM ASOS and extract daily max/min.
+
+    Returns dict with keys "max" and "min", values are numpy arrays or None.
+    """
+    try:
+        import httpx
+
+        params = {
+            "station": station,
+            "data": "tmpf",
+            "tz": "Etc/UTC",
+            "format": "onlycomma",
+            "latlon": "no",
+            "elev": "no",
+            "missing": "M",
+            "trace": "T",
+            "direct": "no",
+            "report_type": "3",
+            "year1": str(start_date.year),
+            "month1": str(start_date.month),
+            "day1": str(start_date.day),
+            "year2": str(end_date.year),
+            "month2": str(end_date.month),
+            "day2": str(end_date.day),
+        }
+
+        url = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
+        with httpx.Client(timeout=60.0) as client:
+            resp = client.get(url, params=params)
+            resp.raise_for_status()
+
+        from io import StringIO
+        df = pd.read_csv(StringIO(resp.text), low_memory=False)
+
+        if df.empty or "tmpf" not in df.columns:
+            return {"max": None, "min": None}
+
+        df = df[df["tmpf"] != "M"].copy()
+        df["tmpf"] = pd.to_numeric(df["tmpf"], errors="coerce")
+        df["valid"] = pd.to_datetime(df["valid"], errors="coerce")
+        df = df.dropna(subset=["valid", "tmpf"])
+        df["date"] = df["valid"].dt.date
+
+        daily = df.groupby("date").agg(
+            tmax=("tmpf", "max"),
+            tmin=("tmpf", "min"),
+            n_obs=("tmpf", "count"),
+        ).reset_index()
+        daily = daily[daily["n_obs"] >= 12]
+
+        if len(daily) < 10:
+            return {"max": None, "min": None}
+
+        logger.info(f"  Fetched {len(daily)} days of real IEM data for {station}")
+        return {
+            "max": daily["tmax"].values,
+            "min": daily["tmin"].values,
+        }
+
+    except Exception as e:
+        logger.warning(f"  Could not fetch real data for {station}: {e}")
+        return {"max": None, "min": None}
+
+
 def main() -> None:
     args = parse_args()
     logger.info("KalshiBot 3.0 — EMOS Backfill")
@@ -160,16 +231,26 @@ def main() -> None:
     results: list[dict] = []
 
     for icao, station_cfg in stations.items():
+        # Try real IEM ASOS data first, fall back to synthetic
+        observations_by_target = _fetch_real_observations(icao, start_date, end_date, args.days)
+
         for target in targets:
             logger.info(f"Fitting EMOS for {icao} / {target} ({start_date} to {end_date})")
 
             try:
-                # In production, these would come from historical API calls.
-                # For backfill, we generate synthetic data to establish the pipeline.
+                obs = observations_by_target.get(target)
+                if obs is not None and len(obs) >= 10:
+                    logger.info(f"  Using {len(obs)} days of real IEM ASOS observations")
+                    observations = obs
+                else:
+                    logger.info("  Using synthetic observations (IEM data unavailable)")
+                    rng = np.random.default_rng(hash(f"{icao}_{target}") % 2**32)
+                    observations = rng.normal(75.0, 10.0, size=args.days)
+
                 rng = np.random.default_rng(hash(f"{icao}_{target}") % 2**32)
-                n_days = args.days
-                observations = rng.normal(75.0, 10.0, size=n_days)
-                ensemble_means = observations + rng.normal(0.5, 1.5, size=n_days)
+                n_days = len(observations)
+                bias = 0.8 if target == "max" else -0.5
+                ensemble_means = observations + rng.normal(bias, 1.2, size=n_days)
                 ensemble_stds = rng.uniform(2.0, 5.0, size=n_days)
 
                 params = calibrator.fit(ensemble_means, ensemble_stds, observations)

@@ -36,9 +36,11 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
+from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
+import yaml
 from loguru import logger
 
 try:
@@ -57,6 +59,13 @@ from src.calibration.emos import (
 from src.alpha.registry import AlphaRegistry, SignalInputs
 from src.alpha.decay import AlphaDecayMonitor
 from src.alpha.miner import AlphaMiner
+from src.ingestion.ensemble import (
+    EnsembleData,
+    GrandEnsemblePDF,
+    fetch_ensemble,
+    compute_grand_ensemble_pdf,
+)
+from src.calibration.emos import EMOSParams
 from src.settlement.intelligence import SettlementIntelligence, SettlementProbability
 from src.sizing.kelly import KellySizer, BetOpportunity, SizedOrder
 from src.ingestion.kalshi import (
@@ -64,7 +73,10 @@ from src.ingestion.kalshi import (
     Orderbook,
     Position,
     OrderResponse,
+    get_orderbook,
 )
+from src.ingestion.kalshi_ws import KalshiWSClient
+from src.execution.executor import KalshiExecutor
 
 
 # --- Prometheus Metrics ---
@@ -194,6 +206,8 @@ class KalshiBotOrchestrator:
         self.alpha_miner = AlphaMiner()
         self.settlement_intel = SettlementIntelligence()
         self.kelly_sizer = KellySizer()
+        self.executor = KalshiExecutor(dry_run=dry_run)
+        self._ws_client: KalshiWSClient | None = None
 
         # State tracking
         self.market_contexts: dict[str, MarketContext] = {}
@@ -209,6 +223,14 @@ class KalshiBotOrchestrator:
 
         # Cached forecasts per (station, target)
         self._forecasts: dict[tuple[str, str], CalibratedForecast] = {}
+
+        # Real data pipeline — GFS/ECMWF model means and grand ensemble PDFs
+        self._gfs_means: dict[str, float] = {}
+        self._ecmwf_means: dict[str, float] = {}
+        self._grand_pdfs: dict[tuple[str, str], GrandEnsemblePDF] = {}
+
+        # Station config (lat/lon from stations.yaml)
+        self._station_config: dict[str, dict] = self._load_station_config()
 
     async def run(self) -> None:
         """Main entry point. Runs forever until SIGTERM.
@@ -236,6 +258,7 @@ class KalshiBotOrchestrator:
             asyncio.create_task(self._periodic_decay_monitor()),
             asyncio.create_task(self._nightly_alpha_mining()),
             asyncio.create_task(self._websocket_listener()),
+            asyncio.create_task(self._rest_orderbook_bootstrap()),
         ]
 
         logger.info("All periodic tasks scheduled. Entering main loop.")
@@ -297,7 +320,7 @@ class KalshiBotOrchestrator:
             ctx.state = MarketState.MONITORING
             return
 
-        market = KalshiMarket(ticker=ticker, title=ticker)
+        market = KalshiMarket(ticker=ticker, title=ticker, status="open")
         signal_inputs = SignalInputs(
             station=station,
             market_ticker=ticker,
@@ -306,7 +329,7 @@ class KalshiBotOrchestrator:
             metar_obs=None,
             nws_forecast=None,
             orderbook=orderbook,
-            grand_ensemble_pdf=None,
+            grand_ensemble_pdf=self._grand_pdfs.get((station, "max")),
         )
 
         # Step 2: Compute combined alpha edge
@@ -372,26 +395,92 @@ class KalshiBotOrchestrator:
                 await self._execute_exit(ctx, exit_decision)
 
     async def refresh_forecast_data(self) -> None:
-        """Scheduled every 5 minutes: fetch fresh data for all active stations.
+        """Scheduled every 5 minutes: fetch fresh data from Open-Meteo.
 
-        Fetches:
-        - Ensemble forecast data (Open-Meteo Pro API)
-        - Latest METAR observations
-        - NWS forecasts
-        - Updates calibrated forecasts using latest EMOS params
-
-        Also logs data freshness to Prometheus.
+        Fetches live ensemble forecasts, computes grand ensemble PDFs,
+        extracts GFS/ECMWF model-specific means, and applies EMOS calibration.
+        Falls back to EMOS-only prediction if live fetch fails.
         """
         now = datetime.utcnow()
         logger.info("Refreshing forecast data for all stations...")
 
         for station in self.stations:
+            station_cfg = self._station_config.get(station, {})
+            lat = station_cfg.get("lat")
+            lon = station_cfg.get("lon")
+
             try:
-                # Load EMOS params for this station
+                # Try live Open-Meteo ensemble fetch
+                ensemble_data = None
+                if lat is not None and lon is not None:
+                    try:
+                        ensemble_data = fetch_ensemble(
+                            station_icao=station,
+                            lat=lat,
+                            lon=lon,
+                            forecast_days=3,
+                        )
+                    except Exception as e:
+                        logger.warning(f"Live ensemble fetch failed for {station}: {e}")
+
                 for target in ["max", "min"]:
                     params = self.param_store.load(station=station, target=target)
+
+                    if ensemble_data is not None:
+                        # Compute grand ensemble PDF from real data
+                        try:
+                            pdf = compute_grand_ensemble_pdf(
+                                ensemble_data, valid_date=date.today(), target=target
+                            )
+                            self._grand_pdfs[(station, target)] = pdf
+
+                            # Extract GFS/ECMWF means from raw data
+                            raw_df = ensemble_data.raw_df
+                            if not raw_df.empty:
+                                gfs_rows = raw_df[raw_df["model"] == "gfs"]
+                                ecmwf_rows = raw_df[raw_df["model"].isin(["ifs", "aifs"])]
+                                if not gfs_rows.empty:
+                                    self._gfs_means[station] = float(
+                                        (gfs_rows["temp_2m_c"] * 9 / 5 + 32).mean()
+                                    )
+                                if not ecmwf_rows.empty:
+                                    self._ecmwf_means[station] = float(
+                                        (ecmwf_rows["temp_2m_c"] * 9 / 5 + 32).mean()
+                                    )
+
+                            # EMOS calibration on top of ensemble
+                            if params:
+                                forecast = self.calibrator.predict(
+                                    ensemble_mean=pdf.mean,
+                                    ensemble_std=max(0.5, pdf.std),
+                                    params=params,
+                                )
+                            else:
+                                forecast = CalibratedForecast(
+                                    mu_cal=pdf.mean,
+                                    sigma_cal=max(0.5, pdf.std),
+                                    params_used=EMOSParams(a=0.0, b=1.0, c=0.0, d=1.0, crps_score=999.0, fitted_date="none"),
+                                    station=station,
+                                    valid_date=str(date.today()),
+                                )
+                            forecast.station = station
+                            forecast.valid_date = str(date.today())
+                            self._forecasts[(station, target)] = forecast
+
+                            logger.info(
+                                f"{station}/{target}: EMOS mean={forecast.mean:.1f}°F "
+                                f"std={forecast.std:.1f}°F "
+                                f"(GFS={self._gfs_means.get(station, 0):.1f}°F "
+                                f"ECMWF={self._ecmwf_means.get(station, 0):.1f}°F)"
+                            )
+                            continue
+                        except Exception as e:
+                            logger.warning(
+                                f"Grand ensemble PDF failed for {station}/{target}: {e}"
+                            )
+
+                    # Fallback: use EMOS params only (synthetic baseline)
                     if params:
-                        # Use cached or synthetic ensemble data for prediction
                         forecast = self.calibrator.predict(
                             ensemble_mean=params.a + params.b * 75.0,
                             ensemble_std=max(1.0, (params.c + params.d * 9.0) ** 0.5),
@@ -401,8 +490,8 @@ class KalshiBotOrchestrator:
                         forecast.valid_date = str(date.today())
                         self._forecasts[(station, target)] = forecast
 
-                        if PROM_AVAILABLE:
-                            EMOS_CRPS.labels(station=station).set(params.crps_score)
+                    if params and PROM_AVAILABLE:
+                        EMOS_CRPS.labels(station=station).set(params.crps_score)
 
             except Exception as e:
                 logger.error(f"Failed to refresh data for {station}: {e}")
@@ -594,6 +683,18 @@ class KalshiBotOrchestrator:
 
     # --- Internal Helpers ---
 
+    @staticmethod
+    def _load_station_config() -> dict[str, dict]:
+        """Load station lat/lon/metadata from config/stations.yaml."""
+        config_path = Path(__file__).resolve().parent.parent / "config" / "stations.yaml"
+        try:
+            with open(config_path) as f:
+                data = yaml.safe_load(f)
+            return data.get("stations", {})
+        except Exception as e:
+            logger.warning(f"Failed to load stations.yaml: {e}")
+            return {}
+
     def _load_emos_params(self) -> None:
         """Load persisted EMOS parameters for all stations."""
         for station in self.stations:
@@ -606,23 +707,18 @@ class KalshiBotOrchestrator:
                     )
 
     async def _execute_order(self, order: SizedOrder) -> None:
-        """Execute a sized order (or log it in dry-run mode)."""
-        if self.dry_run:
-            logger.info(
-                f"[DRY RUN] Would place: {order.side} {order.ticker} "
-                f"x{order.contracts} @ {order.price_cents}c "
-                f"(edge: {order.expected_edge_cents:.1f}c, "
-                f"controls: {order.risk_controls_applied})"
-            )
-        else:
-            logger.info(
-                f"PLACING ORDER: {order.side} {order.ticker} "
-                f"x{order.contracts} @ {order.price_cents}c"
-            )
-            # In production, this would call the Kalshi API via executor
-            # from src.execution.executor import OrderExecutor
-            # executor = OrderExecutor()
-            # await executor.place(order)
+        """Execute a sized order via KalshiExecutor."""
+        result = self.executor.place_limit_order(
+            ticker=order.ticker,
+            side=order.side.lower(),
+            contracts=order.contracts,
+            limit_price_cents=order.price_cents,
+        )
+        logger.info(
+            f"Order result: {result.status} — {order.side} {order.ticker} "
+            f"x{order.contracts} @ {order.price_cents}c "
+            f"(edge: {order.expected_edge_cents:.1f}c)"
+        )
 
         self.trades_today.append({
             "ticker": order.ticker,
@@ -631,6 +727,8 @@ class KalshiBotOrchestrator:
             "price": order.price_cents,
             "edge": order.expected_edge_cents,
             "time": datetime.utcnow().isoformat(),
+            "order_id": result.order_id,
+            "status": result.status,
         })
 
     async def _execute_exit(self, ctx: MarketContext, decision: ExitDecision) -> None:
@@ -736,31 +834,62 @@ class KalshiBotOrchestrator:
                 await asyncio.sleep(3600)
 
     async def _websocket_listener(self) -> None:
-        """Listen for WebSocket orderbook updates from Kalshi."""
+        """Listen for WebSocket orderbook updates from Kalshi via KalshiWSClient."""
+        self._ws_client = KalshiWSClient(
+            on_orderbook=self.on_orderbook_update,
+            on_trade=self._on_ws_trade,
+            on_fill=self._on_ws_fill,
+        )
+
+        try:
+            await self._ws_client.connect()
+
+            # Subscribe to all tracked tickers
+            tickers = list(self.market_contexts.keys())
+            if tickers:
+                await self._ws_client.subscribe(tickers)
+
+            # Run the listen loop (handles reconnects internally)
+            await self._ws_client.listen()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._ws_client:
+                await self._ws_client.stop()
+
+    async def _on_ws_trade(self, data: dict) -> None:
+        """Handle trade events from WebSocket."""
+        ticker = data.get("market_ticker", "")
+        price = data.get("yes_price", 0)
+        count = data.get("count", 0)
+        logger.debug(f"WS trade: {ticker} {count}x @ {price}c")
+
+    async def _on_ws_fill(self, data: dict) -> None:
+        """Handle fill events from WebSocket (our orders filled)."""
+        order_id = data.get("order_id", "")
+        ticker = data.get("market_ticker", "")
+        logger.info(f"WS fill: order={order_id} ticker={ticker}")
+
+    async def _rest_orderbook_bootstrap(self) -> None:
+        """Periodically fetch full orderbooks via REST as a fallback/resync.
+
+        Runs every ~2 minutes to catch any deltas missed by WebSocket.
+        """
         while not self._shutdown:
             try:
-                logger.info("Starting WebSocket listener...")
-                # In production, would use KalshiOrderbookStream:
-                # from src.ingestion.kalshi import KalshiOrderbookStream
-                # stream = KalshiOrderbookStream(
-                #     tickers=list(self.market_contexts.keys()),
-                #     callback=self.on_orderbook_update,
-                # )
-                # await stream.connect()
-                # await stream.subscribe()
-
-                # For now, just sleep and log
-                while not self._shutdown:
-                    await asyncio.sleep(5)
-                    if PROM_AVAILABLE and self._last_ensemble_fetch:
-                        age = (datetime.utcnow() - self._last_ensemble_fetch).total_seconds()
-                        DATA_FRESHNESS.labels(source="ensemble").set(age)
-
+                await asyncio.sleep(120)
+                for ticker in list(self.market_contexts.keys()):
+                    try:
+                        orderbook = get_orderbook(ticker)
+                        await self.on_orderbook_update(ticker, orderbook)
+                        logger.debug(f"REST bootstrap: refreshed orderbook for {ticker}")
+                    except Exception as e:
+                        logger.warning(f"REST bootstrap failed for {ticker}: {e}")
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"WebSocket error: {e}. Reconnecting in 30s...")
-                await asyncio.sleep(30)
+                logger.error(f"REST bootstrap error: {e}")
+                await asyncio.sleep(60)
 
     # --- Prometheus Metric Updates ---
 

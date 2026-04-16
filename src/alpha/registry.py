@@ -49,7 +49,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Callable
+from typing import Callable, ClassVar
 
 import numpy as np
 from loguru import logger
@@ -161,11 +161,18 @@ class AlphaRegistry:
     The registry is the bridge between signal discovery (miner) and
     signal usage (orchestrator). Signals are registered here, weighted
     by the decay monitor, and combined for the Kelly sizer.
+
+    Uses shared class-level state so all AlphaRegistry instances share
+    the same signal store. This allows signal modules to register via
+    a local AlphaRegistry() and have the orchestrator see them.
     """
 
+    _shared_signals: ClassVar[dict[str, AlphaSignal]] = {}
+    _shared_ic_scores: ClassVar[dict[str, float]] = {}
+
     def __init__(self):
-        self._signals: dict[str, AlphaSignal] = {}
-        self._ic_scores: dict[str, float] = {}  # Rolling IC per signal
+        self._signals = AlphaRegistry._shared_signals
+        self._ic_scores = AlphaRegistry._shared_ic_scores
 
     def register(self, signal: AlphaSignal) -> None:
         """Register a new alpha signal.
@@ -316,7 +323,10 @@ class AlphaRegistry:
         with open(state_file) as f:
             state = json.load(f)
 
-        self._ic_scores = state.get("ic_scores", {})
+        # Update shared IC scores in-place (don't rebind the reference)
+        loaded_ic = state.get("ic_scores", {})
+        self._ic_scores.clear()
+        self._ic_scores.update(loaded_ic)
 
         # Update weights for already-registered signals
         for sid, saved in state.get("signals", {}).items():

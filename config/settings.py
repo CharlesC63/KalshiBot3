@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     # --- Logging ---
     LOG_LEVEL: str = "INFO"
 
+    # --- WebSocket ---
+    LOOP_INTERVAL_MS: int = 200  # Fast core loop tick interval in ms
+    WS_RECONNECT_DELAY: float = 1.0  # Initial reconnect delay (seconds)
+    WS_MAX_RECONNECT_DELAY: float = 60.0  # Max reconnect delay (seconds)
+    WS_ZOMBIE_TIMEOUT: float = 120.0  # Force reconnect if no message (seconds)
+
     # --- Safety ---
     DRY_RUN: bool = True  # Paper trading by default, NEVER False until tested
 

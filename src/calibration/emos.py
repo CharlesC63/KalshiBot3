@@ -119,6 +119,16 @@ class CalibratedForecast:
     grand_ensemble_mean: float = 0.0
     grand_ensemble_std: float = 0.0
 
+    @property
+    def mean(self) -> float:
+        """Alias for mu_cal — used by alpha signals."""
+        return self.mu_cal
+
+    @property
+    def std(self) -> float:
+        """Alias for sigma_cal — used by alpha signals."""
+        return self.sigma_cal
+
     def prob_above(self, threshold: float) -> float:
         """P(temperature > threshold) from calibrated Gaussian.
 
