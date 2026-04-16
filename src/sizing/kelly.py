@@ -132,9 +132,9 @@ class SizedOrder:
 # --- Station Region Mapping ---
 
 STATION_REGIONS = {
-    "KJFK": "northeast", "KBOS": "northeast", "KDCA": "northeast",
-    "KORD": "midwest", "KMSP": "midwest",
-    "KIAH": "south", "KDFW": "south", "KATL": "south", "KMIA": "south",
+    "KNYC": "northeast", "KBOS": "northeast", "KDCA": "northeast",
+    "KMDW": "midwest", "KMSP": "midwest",
+    "KHOU": "south", "KDFW": "south", "KATL": "south", "KMIA": "south",
     "KPHX": "west", "KDEN": "west", "KLAX": "west",
     "KSFO": "west", "KSEA": "west", "KLAS": "west",
 }
@@ -173,12 +173,12 @@ class KellySizer:
     """
 
     # Hard risk limits (never violated)
-    MAX_SINGLE_BET_PCT = 0.07       # 7% of bankroll max per trade
+    MAX_SINGLE_BET_PCT = 0.03       # 3% of bankroll max per trade (proportionate to 70% cap)
     MAX_PORTFOLIO_EXPOSURE_PCT = 0.70  # 70% total open risk
     MIN_EDGE_CENTS = 3.0            # 3c minimum expected edge
     MAX_SPREAD_CENTS = 8.0          # Don't bet in illiquid markets
     MIN_CONTRACTS = 1               # Orders must be at least 1 contract
-    MAX_CONTRACTS = 25              # Price impact limit (conservative for <$1k accounts)
+    MAX_CONTRACTS = 15              # Price impact limit (conservative for <$1k accounts)
 
     # Fee constants
     KALSHI_TAKER_FEE = 0.07
@@ -433,12 +433,12 @@ class KellySizer:
         """Apply hard risk limits before any order is placed.
 
         Hard limits (never violated):
-            1. MAX_SINGLE_BET_PCT (2%): No single bet > 2% of bankroll
-            2. MAX_PORTFOLIO_EXPOSURE_PCT (20%): Total open risk < 20% bankroll
+            1. MAX_SINGLE_BET_PCT (3%): No single bet > 3% of bankroll
+            2. MAX_PORTFOLIO_EXPOSURE_PCT (70%): Total open risk < 70% bankroll
             3. MIN_EDGE_CENTS (3c): Never bet with < 3c expected edge
             4. MAX_SPREAD_CENTS (8c): Never bet in illiquid markets (spread > 8c)
             5. MIN_CONTRACTS (1): Orders must be at least 1 contract
-            6. MAX_CONTRACTS (100): No single order > 100 contracts (price impact)
+            6. MAX_CONTRACTS (15): No single order > 15 contracts (price impact)
 
         Soft limits (logged but not hard-blocked):
             - Position age > 4 hours: flag for human review
@@ -493,10 +493,10 @@ class KellySizer:
                 )
                 order.risk_controls_applied.append(
                     f"CAPPED: {old_contracts} -> {order.contracts} contracts "
-                    f"(2% max = ${max_dollar:.2f})"
+                    f"(3% max = ${max_dollar:.2f})"
                 )
 
-        # 4. Portfolio exposure limit (20%)
+        # 4. Portfolio exposure limit (70%)
         if bankroll > 0:
             max_total = bankroll * self.MAX_PORTFOLIO_EXPOSURE_PCT
             order_dollar = order.contracts * order.price_cents / 100.0

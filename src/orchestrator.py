@@ -197,7 +197,7 @@ class KalshiBotOrchestrator:
         CLOSING (position should exit) -> IDLE
 
     Usage:
-        orchestrator = KalshiBotOrchestrator(stations=["KJFK", "KORD"])
+        orchestrator = KalshiBotOrchestrator(stations=["KNYC", "KMDW"])
         await orchestrator.run()  # Runs forever until SIGTERM
     """
 
@@ -250,6 +250,21 @@ class KalshiBotOrchestrator:
         # Log dedup: only log the first rejection per ticker per 60-second window
         self._rejection_log_times: dict[str, float] = {}  # ticker -> monotonic time
         self._REJECTION_LOG_INTERVAL = 60.0
+
+        # Exit retry guard (Fix 2)
+        self._exit_cooldowns: dict[str, float] = {}  # ticker -> monotonic time of next allowed attempt
+        self._exit_failure_counts: dict[str, int] = {}  # ticker -> consecutive failures
+        self._EXIT_COOLDOWN_SECONDS = 30.0
+        self._EXIT_MAX_RETRIES = 3
+
+        # Bracket concentration lock (Fix 4)
+        self._bracket_locks: dict[str, asyncio.Lock] = {}  # "city:date" -> Lock
+        self._city_last_trade_time: dict[str, float] = {}  # city -> monotonic timestamp
+        self._CITY_TRADE_COOLDOWN = 30.0  # seconds between trades in same city
+
+        # Global order throttle — no more than 1 order every 5 seconds
+        self._global_last_order_time: float = 0.0
+        self._GLOBAL_ORDER_COOLDOWN = 5.0
 
         # Cached forecasts per (station, target)
         self._forecasts: dict[tuple[str, str], CalibratedForecast] = {}
@@ -306,6 +321,7 @@ class KalshiBotOrchestrator:
             asyncio.create_task(self._periodic_market_discovery()),
             asyncio.create_task(self._websocket_listener()),
             asyncio.create_task(self._rest_orderbook_bootstrap()),
+            asyncio.create_task(self._periodic_position_sync()),
         ]
 
         # Mark startup time so we wait for WS snapshots before trading
@@ -542,79 +558,118 @@ class KalshiBotOrchestrator:
                         logger.warning(f"RISK BLOCK: {ticker} — {risk_reason}")
                         ctx.state = MarketState.MONITORING
                     else:
-                        # 5d. All checks passed — size and execute
-                        ctx.state = MarketState.BETTING
-
-                        # Get drawdown size multiplier
-                        size_mult = self.risk_controls.get_size_multiplier()
-
-                        opp = BetOpportunity(
-                            ticker=ticker,
-                            station=station,
-                            side=kelly_result.best_side,
-                            settlement_probability=settlement.p_yes,
-                            market_price=market_price_yes,
-                            edge_cents=kelly_result.edge_cents,
-                            signal_breakdown=combined.signal_breakdown if combined else {},
-                        )
-
-                        orders = self.kelly_sizer.compute_portfolio_kelly(
-                            opportunities=[opp],
-                            current_positions=self.positions,
-                            bankroll=self.bankroll * size_mult,
-                        )
-
-                        for order in orders:
-                            if order.contracts > 0:
-                                # Check deployment limits before executing
-                                position_cents = order.contracts * order.price_cents
-                                allowed, dep_reason, adjusted_cents = (
-                                    self.risk_controls.check_deployment_limits(
-                                        position_cents=position_cents,
-                                        city=city,
-                                    )
-                                )
-                                if not allowed:
-                                    logger.info(
-                                        f"DEPLOY CAP: {ticker} — {dep_reason}"
-                                    )
-                                    continue
-
-                                # Adjust contracts if deployment cap reduced size
-                                if adjusted_cents < position_cents and order.price_cents > 0:
-                                    order.contracts = max(
-                                        1, adjusted_cents // order.price_cents
-                                    )
-
-                                await self._execute_order(order)
-
-                                # Track deployment in risk state
-                                self.risk_state.commit_deployment(
-                                    position_cents=order.contracts * order.price_cents,
-                                    city=city,
-                                    ticker=ticker,
-                                )
-
-                                # Track entry edge for profit-taking exit logic
-                                ctx.entry_edge = abs(p_adjusted - market_price_yes)
-                                ctx.entry_time = datetime.utcnow()
-
-                                logger.info(
-                                    f"TRADE: {ticker} {order.side} x{order.contracts} "
-                                    f"@ {order.price_cents}c conviction={conviction.total_score:.0f} "
-                                    f"edge={kelly_result.edge_cents:.1f}c entry_edge={ctx.entry_edge:.3f}"
-                                )
-
-                                if PROM_AVAILABLE:
-                                    TRADES_TOTAL.labels(
-                                        station=station,
-                                        side=order.side,
-                                        outcome="placed",
-                                    ).inc()
-                                    EDGE_CENTS.observe(abs(kelly_result.edge_cents))
-
-                        if not any(o.contracts > 0 for o in orders):
+                        # Fix 4: City trade cooldown
+                        last_city_trade = self._city_last_trade_time.get(city, 0)
+                        if city and (time.monotonic() - last_city_trade) < self._CITY_TRADE_COOLDOWN:
+                            logger.info(
+                                f"CITY COOLDOWN: {city} last trade "
+                                f"{time.monotonic() - last_city_trade:.0f}s ago, waiting"
+                            )
                             ctx.state = MarketState.MONITORING
+                        else:
+                            # Fix 4: Acquire bracket lock for atomic bracket check
+                            settle_date = ticker.split("-")[1] if "-" in ticker else "UNK"
+                            bracket_lock = self._get_bracket_lock(city, settle_date)
+
+                            async with bracket_lock:
+                                # Re-check bracket limit under lock
+                                bracket_key = f"{city}:{settle_date}"
+                                current_count = self.risk_state.data.city_date_brackets.get(bracket_key, 0)
+                                if current_count >= settings.MAX_BRACKETS_PER_CITY_DATE:
+                                    logger.info(
+                                        f"BRACKET LIMIT (locked): {bracket_key} has "
+                                        f"{current_count} >= {settings.MAX_BRACKETS_PER_CITY_DATE}"
+                                    )
+                                    ctx.state = MarketState.MONITORING
+                                else:
+                                    # 5d. All checks passed — size and execute
+                                    ctx.state = MarketState.BETTING
+
+                                    # Get drawdown size multiplier
+                                    size_mult = self.risk_controls.get_size_multiplier()
+
+                                    opp = BetOpportunity(
+                                        ticker=ticker,
+                                        station=station,
+                                        side=kelly_result.best_side,
+                                        settlement_probability=settlement.p_yes,
+                                        market_price=market_price_yes,
+                                        edge_cents=kelly_result.edge_cents,
+                                        signal_breakdown=combined.signal_breakdown if combined else {},
+                                    )
+
+                                    orders = self.kelly_sizer.compute_portfolio_kelly(
+                                        opportunities=[opp],
+                                        current_positions=self.positions,
+                                        bankroll=self.bankroll * size_mult,
+                                    )
+
+                                    for order in orders:
+                                        if order.contracts > 0:
+                                            # Check deployment limits before executing
+                                            position_cents = order.contracts * order.price_cents
+                                            allowed, dep_reason, adjusted_cents = (
+                                                self.risk_controls.check_deployment_limits(
+                                                    position_cents=position_cents,
+                                                    city=city,
+                                                )
+                                            )
+                                            if not allowed:
+                                                logger.info(
+                                                    f"DEPLOY CAP: {ticker} — {dep_reason}"
+                                                )
+                                                continue
+
+                                            # Adjust contracts if deployment cap reduced size
+                                            if adjusted_cents < position_cents and order.price_cents > 0:
+                                                order.contracts = max(
+                                                    1, adjusted_cents // order.price_cents
+                                                )
+
+                                            # Global order throttle — max 1 order per 5s
+                                            time_since_last = time.monotonic() - self._global_last_order_time
+                                            if time_since_last < self._GLOBAL_ORDER_COOLDOWN:
+                                                logger.info(
+                                                    f"ORDER THROTTLE: {ticker} — "
+                                                    f"{self._GLOBAL_ORDER_COOLDOWN - time_since_last:.1f}s cooldown remaining"
+                                                )
+                                                ctx.state = MarketState.MONITORING
+                                                break  # skip remaining orders for this ticker
+
+                                            await self._execute_order(order)
+                                            self._global_last_order_time = time.monotonic()
+
+                                            # Track deployment in risk state
+                                            self.risk_state.commit_deployment(
+                                                position_cents=order.contracts * order.price_cents,
+                                                city=city,
+                                                ticker=ticker,
+                                            )
+
+                                            # Track entry edge for profit-taking exit logic
+                                            ctx.entry_edge = abs(p_adjusted - market_price_yes)
+                                            ctx.entry_time = datetime.utcnow()
+
+                                            # Fix 4: Record city trade time
+                                            if city:
+                                                self._city_last_trade_time[city] = time.monotonic()
+
+                                            logger.info(
+                                                f"TRADE: {ticker} {order.side} x{order.contracts} "
+                                                f"@ {order.price_cents}c conviction={conviction.total_score:.0f} "
+                                                f"edge={kelly_result.edge_cents:.1f}c entry_edge={ctx.entry_edge:.3f}"
+                                            )
+
+                                            if PROM_AVAILABLE:
+                                                TRADES_TOTAL.labels(
+                                                    station=station,
+                                                    side=order.side,
+                                                    outcome="placed",
+                                                ).inc()
+                                                EDGE_CENTS.observe(abs(kelly_result.edge_cents))
+
+                                    if not any(o.contracts > 0 for o in orders):
+                                        ctx.state = MarketState.MONITORING
 
         # Step 6: Check existing positions for exit signals
         if ctx.position:
@@ -991,12 +1046,39 @@ class KalshiBotOrchestrator:
             return
 
         position = ctx.position
+        ticker = position.ticker
+
+        # Fix 2: Exit retry guard — check cooldown before attempting
+        now_mono = time.monotonic()
+        if now_mono < self._exit_cooldowns.get(ticker, 0):
+            return
+
         logger.info(
             f"EXIT: {ctx.ticker} — {decision.reason} "
             f"(side={position.side} contracts={position.contracts})"
         )
 
         if not self.dry_run:
+            # Fix 6: Verify position still exists on API before selling
+            try:
+                api_positions = get_positions()
+                api_tickers = {p.ticker for p in api_positions}
+                if ticker not in api_tickers:
+                    logger.info(
+                        f"EXIT CANCELLED: {ticker} no longer held on API. "
+                        f"Clearing stale in-memory position."
+                    )
+                    ctx.position = None
+                    ctx.entry_time = None
+                    ctx.entry_edge = None
+                    ctx.state = MarketState.IDLE
+                    self._exit_failure_counts.pop(ticker, None)
+                    self._exit_cooldowns.pop(ticker, None)
+                    return
+            except Exception as e:
+                logger.warning(f"EXIT: Could not verify position for {ticker}: {e}")
+                # Continue with sell attempt; it will fail cleanly with reduce_only=True
+
             # Determine exit price: use decision price, else best bid/ask from orderbook
             exit_price = decision.exit_price_cents
             if exit_price is None and ctx.last_orderbook:
@@ -1019,10 +1101,24 @@ class KalshiBotOrchestrator:
                 )
                 if result.status == "error":
                     logger.error(f"EXIT FAILED: {result.error}")
+                    # Fix 2: Track failure and set cooldown
+                    self._exit_failure_counts[ticker] = self._exit_failure_counts.get(ticker, 0) + 1
+                    self._exit_cooldowns[ticker] = time.monotonic() + self._EXIT_COOLDOWN_SECONDS
+                    if self._exit_failure_counts[ticker] >= self._EXIT_MAX_RETRIES:
+                        logger.warning(
+                            f"EXIT MAX RETRIES: {ticker} failed {self._exit_failure_counts[ticker]} times. "
+                            f"Syncing positions from API."
+                        )
+                        await self._sync_positions_from_api()
+                        self._exit_failure_counts.pop(ticker, None)
                     return  # Don't clear position if sell order failed
             else:
                 logger.warning(f"EXIT SKIPPED: No valid exit price for {position.ticker}")
                 return  # Don't clear position if we couldn't determine price
+
+        # Fix 2: Clear cooldown/failure tracking on success
+        self._exit_failure_counts.pop(ticker, None)
+        self._exit_cooldowns.pop(ticker, None)
 
         ctx.position = None
         ctx.entry_time = None
@@ -1062,6 +1158,53 @@ class KalshiBotOrchestrator:
         if m:
             return m.group(1)
         return ""
+
+    # --- Position Sync (Fix 1) ---
+
+    async def _sync_positions_from_api(self) -> None:
+        """Reconcile in-memory positions with actual API positions."""
+        try:
+            api_positions = get_positions()
+            api_tickers = {p.ticker: p for p in api_positions}
+
+            cleared = 0
+            for ticker, ctx in self.market_contexts.items():
+                if ctx.position is not None and ticker not in api_tickers:
+                    logger.info(
+                        f"POSITION SYNC: Cleared stale position for {ticker} "
+                        f"(was {ctx.position.side} {ctx.position.contracts}x, no longer on API)"
+                    )
+                    ctx.position = None
+                    ctx.entry_time = None
+                    ctx.entry_edge = None
+                    ctx.state = MarketState.IDLE
+                    cleared += 1
+
+            if cleared > 0:
+                logger.info(f"POSITION SYNC: Cleared {cleared} stale position(s)")
+        except Exception as e:
+            logger.warning(f"POSITION SYNC: Failed to sync: {e}")
+
+    async def _periodic_position_sync(self) -> None:
+        """Periodically sync positions with API (every 60 seconds)."""
+        while not self._shutdown:
+            try:
+                await asyncio.sleep(60)
+                await self._sync_positions_from_api()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Periodic position sync failed: {e}")
+                await asyncio.sleep(30)
+
+    # --- Bracket Lock Helper (Fix 4) ---
+
+    def _get_bracket_lock(self, city: str, settle_date: str) -> asyncio.Lock:
+        """Get or create an asyncio.Lock for a city:date bracket."""
+        key = f"{city}:{settle_date}"
+        if key not in self._bracket_locks:
+            self._bracket_locks[key] = asyncio.Lock()
+        return self._bracket_locks[key]
 
     # --- Market Discovery ---
 
@@ -1111,6 +1254,16 @@ class KalshiBotOrchestrator:
         except Exception as e:
             logger.warning(f"Failed to fetch balance: {e}")
 
+        # Fix 3: Drawdown peak reset — if drawdown >= 50%, reset peak to current balance
+        if self.bankroll > 0 and self.risk_state.drawdown_pct >= 0.50:
+            logger.warning(
+                f"DRAWDOWN RESET: Peak was ${self.risk_state.data.peak_balance_cents/100:.2f}, "
+                f"current ${self.bankroll:.2f} — drawdown {self.risk_state.drawdown_pct:.0%} >= 50%. "
+                f"Resetting peak to current balance to allow trading."
+            )
+            self.risk_state.data.peak_balance_cents = int(self.bankroll * 100)
+            self.risk_state.save()
+
         # Sync risk state brackets with actual open positions
         try:
             live_positions = get_positions()
@@ -1124,6 +1277,9 @@ class KalshiBotOrchestrator:
             )
         except Exception as e:
             logger.warning(f"Failed to sync positions: {e}")
+
+        # Fix 1: Sync in-memory positions with API
+        await self._sync_positions_from_api()
 
         logger.info(
             f"Market discovery complete: {len(self.market_contexts)} active markets "

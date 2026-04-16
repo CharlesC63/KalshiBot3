@@ -529,6 +529,10 @@ def place_order(
         price_dollars = f"{price_cents / 100:.2f}"
         body["yes_price_dollars" if side == "yes" else "no_price_dollars"] = price_dollars
 
+    # For sell orders, set reduce_only to avoid needing extra collateral
+    if action == "sell":
+        body["reduce_only"] = True
+
     logger.info(f"Submitting order: {body}")
 
     data = _request("POST", "/portfolio/orders", json_body=body)
@@ -763,7 +767,7 @@ def discover_markets_for_stations(
     """Discover active markets grouped by station ICAO code.
 
     Args:
-        stations: List of ICAO station codes (e.g., ["KJFK", "KORD"]).
+        stations: List of ICAO station codes (e.g., ["KNYC", "KMDW"]).
 
     Returns:
         Dict mapping station ICAO to list of active KalshiMarket objects.

@@ -123,7 +123,7 @@ def fetch_ensemble(
     organizes the data into the EnsembleData structure.
 
     Args:
-        station_icao: ICAO code (e.g., "KJFK") for labeling.
+        station_icao: ICAO code (e.g., "KNYC") for labeling.
         lat: Station latitude.
         lon: Station longitude.
         forecast_days: Number of days to forecast (default: 7).

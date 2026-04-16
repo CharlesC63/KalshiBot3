@@ -312,7 +312,7 @@ class TestRiskStateTracking:
         rs = make_risk_state(balance_cents=14100)
         rs.record_trade(TradeRecord(
             ticker="KXHIGHCHI-26APR16-B65",
-            station="KORD",
+            station="KMDW",
             city="CHI",
             side="YES",
             contracts=5,
@@ -331,7 +331,7 @@ class TestRiskStateTracking:
         for i in range(3):
             rs.record_trade(TradeRecord(
                 ticker=f"KXHIGHCHI-26APR16-B{65+i}",
-                station="KORD",
+                station="KMDW",
                 city="CHI",
                 side="YES",
                 contracts=5,
@@ -347,7 +347,7 @@ class TestRiskStateTracking:
         rs = make_risk_state(balance_cents=14100, consecutive_losses=2)
         rs.record_trade(TradeRecord(
             ticker="KXHIGHCHI-26APR16-B65",
-            station="KORD",
+            station="KMDW",
             city="CHI",
             side="YES",
             contracts=5,
@@ -363,7 +363,7 @@ class TestRiskStateTracking:
         for i in range(60):
             rs.record_trade(TradeRecord(
                 ticker=f"TICKER-{i}",
-                station="KORD",
+                station="KMDW",
                 city="CHI",
                 side="YES",
                 contracts=5,
@@ -380,7 +380,7 @@ class TestRiskStateTracking:
         for pnl, is_win in [(100, True), (100, True), (-50, False), (100, True), (-50, False)]:
             rs.record_trade(TradeRecord(
                 ticker="KXHIGHCHI-26APR16-B65",
-                station="KORD",
+                station="KMDW",
                 city="CHI",
                 side="YES",
                 contracts=5,
@@ -398,7 +398,7 @@ class TestRiskStateTracking:
         for _ in range(2):
             rs.record_trade(TradeRecord(
                 ticker="KXHIGHCHI-26APR16-B65",
-                station="KORD",
+                station="KMDW",
                 city="CHI",
                 side="YES",
                 contracts=5,

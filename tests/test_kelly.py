@@ -285,7 +285,7 @@ class TestKellySizerRiskControls:
         result = sizer.apply_risk_controls(
             order, bankroll=10000.0, current_exposure=6980.0,
         )
-        assert result.contracts == 25  # $20 remaining / $0.50 = 40, but capped at MAX_CONTRACTS=25
+        assert result.contracts == 15  # $20 remaining / $0.50 = 40, but capped at MAX_CONTRACTS=15
         assert result.contracts < 100  # Was reduced from original 100
         assert any("portfolio" in r.lower() for r in result.risk_controls_applied)
 

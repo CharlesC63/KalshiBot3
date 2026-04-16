@@ -3,7 +3,7 @@
 KalshiBot 3.0 — Main Entry Point.
 
 Usage:
-    python scripts/run_bot.py --dry-run --stations KJFK,KORD
+    python scripts/run_bot.py --dry-run --stations KNYC,KMDW
 
 Flags:
     --dry-run       Paper trading mode (default: True). All orders logged but not executed.

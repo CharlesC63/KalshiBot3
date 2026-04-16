@@ -11,7 +11,7 @@ URL: https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py
 No API key required — free public data.
 
 Usage:
-    python scripts/backfill_emos_real.py [--stations KJFK,KORD] [--days 90]
+    python scripts/backfill_emos_real.py [--stations KNYC,KMDW] [--days 90]
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def parse_args() -> argparse.Namespace:
         "--stations",
         type=str,
         default=None,
-        help="Comma-separated station ICAO codes (default: KJFK,KORD)",
+        help="Comma-separated station ICAO codes (default: KNYC,KMDW)",
     )
     parser.add_argument(
         "--days",
@@ -81,7 +81,7 @@ def fetch_iem_asos(
     """Fetch hourly METAR observations from IEM ASOS.
 
     Args:
-        station: ICAO station code (e.g., "KJFK").
+        station: ICAO station code (e.g., "KNYC").
         start_date: Start date for data fetch.
         end_date: End date for data fetch.
 
@@ -213,7 +213,7 @@ def main() -> None:
     logger.info("KalshiBot 3.0 — Real EMOS Backfill (IEM ASOS)")
     logger.info(f"Training window: {args.days} days")
 
-    default_stations = "KJFK,KORD"
+    default_stations = "KNYC,KMDW"
     station_filter = args.stations or default_stations
     stations = load_stations(station_filter)
     targets = [t.strip() for t in args.targets.split(",")]

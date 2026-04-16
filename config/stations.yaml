@@ -9,38 +9,38 @@
 # The NWS CLI report for each ICAO code is the official settlement source.
 
 stations:
-  KJFK:
+  KNYC:
     city: "New York City"
     state: "NY"
-    lat: 40.6399
-    lon: -73.7787
+    lat: 40.7833
+    lon: -73.9667
     nws_office: "OKX"
-    nws_grid_x: 36
-    nws_grid_y: 37
+    nws_grid_x: 34
+    nws_grid_y: 38
     ticker_prefix: "HIGHNY"
     timezone: "America/New_York"
     region: "northeast"
 
-  KORD:
+  KMDW:
     city: "Chicago"
     state: "IL"
-    lat: 41.9742
-    lon: -87.9073
+    lat: 41.7842
+    lon: -87.7553
     nws_office: "LOT"
-    nws_grid_x: 65
-    nws_grid_y: 76
+    nws_grid_x: 72
+    nws_grid_y: 69
     ticker_prefix: "HIGHCHI"
     timezone: "America/Chicago"
     region: "midwest"
 
-  KIAH:
+  KHOU:
     city: "Houston"
     state: "TX"
-    lat: 29.9844
-    lon: -95.3414
+    lat: 29.6375
+    lon: -95.2825
     nws_office: "HGX"
-    nws_grid_x: 65
-    nws_grid_y: 97
+    nws_grid_x: 66
+    nws_grid_y: 89
     ticker_prefix: "HIGHHOU"
     timezone: "America/Chicago"
     region: "south"

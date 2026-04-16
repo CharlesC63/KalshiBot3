@@ -32,7 +32,7 @@ _DUMMY_PARAMS = EMOSParams(a=0.0, b=1.0, c=0.0, d=1.0, crps_score=0.5, fitted_da
 def _make_forecast(mean: float = 75.0, std: float = 3.0) -> CalibratedForecast:
     return CalibratedForecast(
         mu_cal=mean, sigma_cal=std, params_used=_DUMMY_PARAMS,
-        station="KJFK", valid_date="2026-04-16",
+        station="KNYC", valid_date="2026-04-16",
     )
 
 
@@ -82,7 +82,7 @@ class TestGFSECMWFDivergence:
         """Signal returns 0 when grand_ensemble_pdf is None."""
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=None,
             calibrated_forecast=_make_forecast(),
         )
@@ -93,7 +93,7 @@ class TestGFSECMWFDivergence:
         fn = self._get_signal_fn()
         pdf = _FakePDF(member_values=[75.0] * 50)  # only 50, need 82
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -108,7 +108,7 @@ class TestGFSECMWFDivergence:
         padding = [75.0] * 82  # fill to 164
         pdf = _FakePDF(member_values=gfs_vals + ecmwf_vals + padding)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -122,7 +122,7 @@ class TestGFSECMWFDivergence:
         padding = [75.0] * 82
         pdf = _FakePDF(member_values=gfs_vals + ecmwf_vals + padding)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -137,7 +137,7 @@ class TestGFSECMWFDivergence:
         padding = [75.0] * 82
         pdf = _FakePDF(member_values=gfs_vals + ecmwf_vals + padding)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -153,7 +153,7 @@ class TestGFSECMWFDivergence:
         padding = [70.0] * 82
         pdf = _FakePDF(member_values=gfs_vals + ecmwf_vals + padding)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(std=1.0),
         )
@@ -176,7 +176,7 @@ class TestMETARMomentum:
         """Signal returns 0 when metar_obs is None."""
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=None,
             calibrated_forecast=_make_forecast(),
         )
@@ -186,7 +186,7 @@ class TestMETARMomentum:
         """Signal returns 0 when fewer than MIN_OBS (3) observations."""
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 80.0}, {"temp_f": 79.0}],
             calibrated_forecast=_make_forecast(),
         )
@@ -197,7 +197,7 @@ class TestMETARMomentum:
         fn = self._get_signal_fn()
         # zigzag: 80, 78, 79 — not consistently one direction
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 79.0}, {"temp_f": 78.0}, {"temp_f": 80.0}],
             calibrated_forecast=_make_forecast(mean=70.0),
         )
@@ -208,7 +208,7 @@ class TestMETARMomentum:
         fn = self._get_signal_fn()
         # Consistent warming: 80, 79, 78 (newest first) vs forecast=72
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 80.0}, {"temp_f": 79.0}, {"temp_f": 78.0}],
             calibrated_forecast=_make_forecast(mean=72.0),
         )
@@ -220,7 +220,7 @@ class TestMETARMomentum:
         fn = self._get_signal_fn()
         # Consistent cooling: 68, 69, 70 (newest first, getting cooler) vs forecast=78
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 68.0}, {"temp_f": 69.0}, {"temp_f": 70.0}],
             calibrated_forecast=_make_forecast(mean=78.0),
         )
@@ -232,7 +232,7 @@ class TestMETARMomentum:
         fn = self._get_signal_fn()
         # Extreme gap
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 100.0}, {"temp_f": 95.0}, {"temp_f": 90.0}],
             calibrated_forecast=_make_forecast(mean=60.0, std=1.0),
         )
@@ -258,7 +258,7 @@ class TestStaleMarketDetector:
         fn = self._get_signal_fn()
         ob = _make_orderbook(mid=50, best_bid=48, best_ask=52)  # 4c spread
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             orderbook=ob,
             calibrated_forecast=_make_forecast(),
         )
@@ -269,7 +269,7 @@ class TestStaleMarketDetector:
         fn = self._get_signal_fn()
         ob = _make_orderbook(mid=50, best_bid=42, best_ask=58)  # 16c spread
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             orderbook=ob,
             calibrated_forecast=_make_forecast(mean=75.0),
         )
@@ -283,7 +283,7 @@ class TestStaleMarketDetector:
 
         # First call to set baseline
         inputs1 = SignalInputs(
-            station="KORD",
+            station="KMDW",
             orderbook=ob,
             calibrated_forecast=_make_forecast(mean=72.0),
         )
@@ -291,7 +291,7 @@ class TestStaleMarketDetector:
 
         # Second call: forecast shifted +2°F (> 0.8 threshold)
         inputs2 = SignalInputs(
-            station="KORD",
+            station="KMDW",
             orderbook=ob,
             calibrated_forecast=_make_forecast(mean=74.0),
         )
@@ -384,7 +384,7 @@ class TestNBMBias:
     def test_returns_zero_when_no_pdf(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=None,
             calibrated_forecast=_make_forecast(),
         )
@@ -406,7 +406,7 @@ class TestNBMBias:
 
         pdf = _PDF(member_values=[75.0] * 50)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -429,7 +429,7 @@ class TestNBMBias:
             model_slices={"gfs": gfs, "ifs": np.array([75.5] * 51)},
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -452,7 +452,7 @@ class TestNBMBias:
             model_slices={"gfs": gfs, "ifs": np.array([74.0] * 51)},
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -476,7 +476,7 @@ class TestNBMBias:
             model_slices={"gfs": gfs, "ifs": np.array([76.0] * 51)},
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(),
         )
@@ -500,7 +500,7 @@ class TestNBMBias:
             model_slices={"gfs": gfs, "ifs": np.array([74.0] * 51)},
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(std=1.0),
         )
@@ -522,7 +522,7 @@ class TestASOSRounding:
     def test_returns_zero_when_no_forecast(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             calibrated_forecast=None,
         )
@@ -531,7 +531,7 @@ class TestASOSRounding:
     def test_returns_zero_when_no_ticker(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="",
             calibrated_forecast=_make_forecast(),
         )
@@ -540,7 +540,7 @@ class TestASOSRounding:
     def test_returns_zero_when_far_from_threshold(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             calibrated_forecast=_make_forecast(mean=80.0),  # 5°F from threshold
         )
@@ -549,7 +549,7 @@ class TestASOSRounding:
     def test_nonzero_near_threshold(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             calibrated_forecast=_make_forecast(mean=74.7, std=1.5),
         )
@@ -561,7 +561,7 @@ class TestASOSRounding:
     def test_edge_capped(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             calibrated_forecast=_make_forecast(mean=75.3, std=0.5),  # Very tight sigma
         )
@@ -596,7 +596,7 @@ class TestOpeningOdds:
     def test_returns_zero_on_first_observation(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             market_price_yes=0.50,
             calibrated_forecast=_make_forecast(),
@@ -607,7 +607,7 @@ class TestOpeningOdds:
         fn = self._get_signal_fn()
         # First call to set opening price
         inputs1 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-OPEN-T75",
             market_price_yes=0.50,
             calibrated_forecast=_make_forecast(),
@@ -616,7 +616,7 @@ class TestOpeningOdds:
 
         # Second call with tiny move
         inputs2 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-OPEN-T75",
             market_price_yes=0.51,  # 1c move < 3c threshold
             calibrated_forecast=_make_forecast(),
@@ -626,7 +626,7 @@ class TestOpeningOdds:
     def test_nonzero_on_significant_move(self):
         fn = self._get_signal_fn()
         inputs1 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-MOVE-T75",
             market_price_yes=0.50,
             calibrated_forecast=_make_forecast(),
@@ -634,7 +634,7 @@ class TestOpeningOdds:
         fn(inputs1)
 
         inputs2 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-MOVE-T75",
             market_price_yes=0.58,  # 8c move
             calibrated_forecast=_make_forecast(),
@@ -645,14 +645,14 @@ class TestOpeningOdds:
     def test_edge_capped(self):
         fn = self._get_signal_fn()
         inputs1 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-CAP-T75",
             market_price_yes=0.30,
         )
         fn(inputs1)
 
         inputs2 = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="TEST-CAP-T75",
             market_price_yes=0.70,  # 40c move
             calibrated_forecast=_make_forecast(),
@@ -675,7 +675,7 @@ class TestSettlementHour:
     def test_returns_zero_when_no_forecast(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-26APR16-T75",
             calibrated_forecast=None,
         )
@@ -684,7 +684,7 @@ class TestSettlementHour:
     def test_returns_zero_when_no_ticker(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="",
             calibrated_forecast=_make_forecast(),
         )
@@ -694,7 +694,7 @@ class TestSettlementHour:
         """Signal returns 0 when market is close to 50/50."""
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-16APR26-T75",
             market_price_yes=0.50,
             calibrated_forecast=_make_forecast(),
@@ -705,7 +705,7 @@ class TestSettlementHour:
     def test_edge_capped(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGH-16APR26-T75",
             market_price_yes=0.20,
             calibrated_forecast=_make_forecast(mean=85.0, std=1.0),
@@ -739,7 +739,7 @@ class TestIntradayTrend:
     def test_returns_zero_when_no_obs(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=None,
             calibrated_forecast=_make_forecast(),
         )
@@ -748,7 +748,7 @@ class TestIntradayTrend:
     def test_returns_zero_when_too_few_obs(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[{"temp_f": 80.0}, {"temp_f": 79.0}, {"temp_f": 78.0}],
             calibrated_forecast=_make_forecast(),
         )
@@ -758,7 +758,7 @@ class TestIntradayTrend:
         fn = self._get_signal_fn()
         # Small trend: 75.5 → 75.0 → 74.8 → 74.5 = only 1.0°F < 1.5 threshold
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[
                 {"temp_f": 75.5}, {"temp_f": 75.0},
                 {"temp_f": 74.8}, {"temp_f": 74.5},
@@ -771,7 +771,7 @@ class TestIntradayTrend:
         fn = self._get_signal_fn()
         # Consistent warming: newest=82, oldest=78, total=4°F
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[
                 {"temp_f": 82.0}, {"temp_f": 81.0},
                 {"temp_f": 80.0}, {"temp_f": 79.0}, {"temp_f": 78.0},
@@ -785,7 +785,7 @@ class TestIntradayTrend:
         fn = self._get_signal_fn()
         # Consistent cooling: newest=68, oldest=72
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[
                 {"temp_f": 68.0}, {"temp_f": 69.0},
                 {"temp_f": 70.0}, {"temp_f": 71.0}, {"temp_f": 72.0},
@@ -799,7 +799,7 @@ class TestIntradayTrend:
         fn = self._get_signal_fn()
         # Noisy: no consistent trend
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[
                 {"temp_f": 78.0}, {"temp_f": 72.0},
                 {"temp_f": 80.0}, {"temp_f": 70.0}, {"temp_f": 76.0},
@@ -812,7 +812,7 @@ class TestIntradayTrend:
     def test_edge_capped(self):
         fn = self._get_signal_fn()
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=[
                 {"temp_f": 100.0}, {"temp_f": 95.0},
                 {"temp_f": 90.0}, {"temp_f": 85.0}, {"temp_f": 80.0},

@@ -122,9 +122,9 @@ class SettlementProbability:
 
 # Maps city keywords found in market titles to ICAO station codes
 CITY_TO_ICAO = {
-    "nyc": "KJFK", "new york": "KJFK", "jfk": "KJFK",
-    "chicago": "KORD", "ord": "KORD",
-    "houston": "KIAH", "iah": "KIAH",
+    "nyc": "KNYC", "new york": "KNYC", "central park": "KNYC",
+    "chicago": "KMDW", "midway": "KMDW", "mdw": "KMDW",
+    "houston": "KHOU", "hobby": "KHOU", "hou": "KHOU",
     "phoenix": "KPHX", "phx": "KPHX",
     "dallas": "KDFW", "dfw": "KDFW",
     "denver": "KDEN", "den": "KDEN",
@@ -141,9 +141,9 @@ CITY_TO_ICAO = {
 
 # Ticker prefix to ICAO mapping (from stations.yaml)
 TICKER_PREFIX_TO_ICAO = {
-    "HIGHNY": "KJFK", "LOWNY": "KJFK",
-    "HIGHCHI": "KORD", "LOWCHI": "KORD",
-    "HIGHHOU": "KIAH", "LOWHOU": "KIAH",
+    "HIGHNY": "KNYC", "LOWNY": "KNYC",
+    "HIGHCHI": "KMDW", "LOWCHI": "KMDW",
+    "HIGHHOU": "KHOU", "LOWHOU": "KHOU",
     "HIGHPHX": "KPHX", "LOWPHX": "KPHX",
     "HIGHDAL": "KDFW", "LOWDAL": "KDFW",
     "HIGHDEN": "KDEN", "LOWDEN": "KDEN",
@@ -248,7 +248,7 @@ class SettlementIntelligence:
         prob = si.compute_settlement_probability(
             calibrated_forecast=forecast,
             market=market,
-            station="KJFK",
+            station="KNYC",
             target_date=date(2024, 7, 15),
         )
         print(f"P(YES) = {prob.p_yes:.3f} (raw: {prob.p_yes_raw:.3f})")
@@ -285,7 +285,7 @@ class SettlementIntelligence:
         Args:
             calibrated_forecast: EMOS-calibrated Gaussian forecast.
             market: Kalshi market object (title + ticker used for parsing).
-            station: ICAO station code (e.g., "KJFK").
+            station: ICAO station code (e.g., "KNYC").
             target_date: Date the market settles on.
 
         Returns:
@@ -797,9 +797,9 @@ class SettlementIntelligence:
     def _get_station_timezone(station: str) -> str | None:
         """Get the timezone string for a station ICAO code."""
         tz_map = {
-            "KJFK": "America/New_York",
-            "KORD": "America/Chicago",
-            "KIAH": "America/Chicago",
+            "KNYC": "America/New_York",
+            "KMDW": "America/Chicago",
+            "KHOU": "America/Chicago",
             "KPHX": "America/Phoenix",
             "KDFW": "America/Chicago",
             "KDEN": "America/Denver",

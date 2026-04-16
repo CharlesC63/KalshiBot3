@@ -7,7 +7,7 @@ for all configured stations, fits initial EMOS parameters, and saves
 them to data/emos_params/.
 
 Usage:
-    python scripts/backfill_emos.py [--stations KJFK,KORD] [--days 90]
+    python scripts/backfill_emos.py [--stations KNYC,KMDW] [--days 90]
 
 Output:
     - EMOS parameters saved to data/emos_params/{station}_{target}.json

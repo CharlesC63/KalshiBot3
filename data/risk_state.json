@@ -1,0 +1,18 @@
+{
+  "peak_balance_cents": 10000,
+  "current_balance_cents": 7000,
+  "daily_pnl_cents": 0,
+  "daily_date": "",
+  "weekly_pnl_cents": 0,
+  "weekly_start_date": "",
+  "consecutive_losses": 0,
+  "paused_until": "",
+  "city_deployed_cents": {},
+  "city_date_brackets": {},
+  "daily_deployed_cents": 0,
+  "trade_history": [],
+  "trades_today": 0,
+  "wins_today": 0,
+  "losses_today": 0,
+  "last_saved": "2026-04-16T19:36:13.679310+00:00"
+}

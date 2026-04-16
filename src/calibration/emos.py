@@ -448,7 +448,7 @@ class EMOSParamStore:
         """Save EMOS parameters to disk.
 
         Args:
-            station: ICAO code (e.g., "KJFK").
+            station: ICAO code (e.g., "KNYC").
             target: "max" or "min".
             params: Fitted parameters to persist.
         """

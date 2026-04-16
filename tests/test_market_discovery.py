@@ -267,9 +267,9 @@ class TestDiscoverMarketsForStations:
 
         mock_request.side_effect = mock_api
 
-        result = discover_markets_for_stations(["KJFK"])
-        assert "KJFK" in result
-        tickers = [m.ticker for m in result["KJFK"]]
+        result = discover_markets_for_stations(["KNYC"])
+        assert "KNYC" in result
+        tickers = [m.ticker for m in result["KNYC"]]
         assert "HIGHNY-T85" in tickers
         assert "LOWNY-T40" in tickers
 
@@ -291,11 +291,11 @@ class TestDiscoverMarketsForStations:
 
         mock_request.side_effect = mock_api
 
-        result = discover_markets_for_stations(["KJFK", "KORD"])
-        assert "KJFK" in result
-        assert "KORD" in result
-        assert any(m.ticker == "HIGHNY-T85" for m in result["KJFK"])
-        assert any(m.ticker == "HIGHCHI-T80" for m in result["KORD"])
+        result = discover_markets_for_stations(["KNYC", "KMDW"])
+        assert "KNYC" in result
+        assert "KMDW" in result
+        assert any(m.ticker == "HIGHNY-T85" for m in result["KNYC"])
+        assert any(m.ticker == "HIGHCHI-T80" for m in result["KMDW"])
 
     @patch("src.ingestion.kalshi._request")
     def test_unknown_station_returns_empty(self, mock_request):

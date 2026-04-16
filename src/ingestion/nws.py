@@ -254,7 +254,7 @@ def fetch_nws_cli_report(
     Available from: api.weather.gov/products/types/CLI/locations/{station}
 
     Args:
-        station_icao: ICAO station code (e.g., "KJFK").
+        station_icao: ICAO station code (e.g., "KNYC").
         target_date: The date to fetch the CLI for.
 
     Returns:

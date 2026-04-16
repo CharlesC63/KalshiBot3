@@ -37,7 +37,7 @@ _DUMMY_PARAMS = EMOSParams(a=0.0, b=1.0, c=0.0, d=1.0, crps_score=0.5, fitted_da
 def _make_forecast(mean: float = 75.0, std: float = 3.0) -> CalibratedForecast:
     return CalibratedForecast(
         mu_cal=mean, sigma_cal=std, params_used=_DUMMY_PARAMS,
-        station="KJFK", valid_date="2026-04-16",
+        station="KNYC", valid_date="2026-04-16",
     )
 
 
@@ -71,13 +71,13 @@ class TestFix1LowMarketForecastTarget:
         """A KXLOW ticker should cause the orchestrator to look up (station, 'min')."""
         from src.orchestrator import KalshiBotOrchestrator, MarketState
 
-        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+        orch = KalshiBotOrchestrator(stations=["KNYC"], dry_run=True)
         # Only seed the 'min' forecast
         forecast_min = _make_forecast(mean=40.0)
-        orch._forecasts[("KJFK", "min")] = forecast_min
-        # Do NOT seed (KJFK, "max") — if the code looks up "max", it will skip
+        orch._forecasts[("KNYC", "min")] = forecast_min
+        # Do NOT seed (KNYC, "max") — if the code looks up "max", it will skip
 
-        with patch.object(KalshiBotOrchestrator, "_ticker_to_station", return_value="KJFK"):
+        with patch.object(KalshiBotOrchestrator, "_ticker_to_station", return_value="KNYC"):
             ob = _make_orderbook(ticker="KXLOWNY-26APR16-B32", mid=50)
             asyncio.get_event_loop().run_until_complete(
                 orch.on_orderbook_update("KXLOWNY-26APR16-B32", ob)
@@ -93,11 +93,11 @@ class TestFix1LowMarketForecastTarget:
         """A KXHIGH ticker should cause the orchestrator to look up (station, 'max')."""
         from src.orchestrator import KalshiBotOrchestrator, MarketState
 
-        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+        orch = KalshiBotOrchestrator(stations=["KNYC"], dry_run=True)
         forecast_max = _make_forecast(mean=85.0)
-        orch._forecasts[("KJFK", "max")] = forecast_max
+        orch._forecasts[("KNYC", "max")] = forecast_max
 
-        with patch.object(KalshiBotOrchestrator, "_ticker_to_station", return_value="KJFK"):
+        with patch.object(KalshiBotOrchestrator, "_ticker_to_station", return_value="KNYC"):
             ob = _make_orderbook(ticker="KXHIGHNY-26APR16-B85", mid=50)
             asyncio.get_event_loop().run_until_complete(
                 orch.on_orderbook_update("KXHIGHNY-26APR16-B85", ob)
@@ -239,7 +239,7 @@ class TestFix4SignalRegistration:
             },
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGHNY-26APR16-B85",
             market_price_yes=0.50,
             grand_ensemble_pdf=pdf,
@@ -278,7 +278,7 @@ class TestFix5BiasCorrection:
             result = si.compute_settlement_probability(
                 calibrated_forecast=forecast,
                 market=market,
-                station="KJFK",
+                station="KNYC",
                 target_date=date(2026, 4, 16),
             )
 
@@ -376,11 +376,11 @@ class TestFix7LocalHour:
         assert local_time.hour == 15  # PDT = UTC - 7
 
     def test_eastern_station_at_utc_22(self):
-        """KJFK (Eastern) at UTC 22:00 should get local_hour=18 (EDT)."""
+        """KNYC (Eastern) at UTC 22:00 should get local_hour=18 (EDT)."""
         from src.settlement.intelligence import SettlementIntelligence
         from zoneinfo import ZoneInfo
 
-        tz_name = SettlementIntelligence._get_station_timezone("KJFK")
+        tz_name = SettlementIntelligence._get_station_timezone("KNYC")
         assert tz_name == "America/New_York"
 
         utc_time = datetime(2026, 7, 15, 22, 0, 0)
@@ -420,7 +420,7 @@ class TestFix8ModelSlices:
             hrrr_hourly=pd.DataFrame(),
             nbm_max=pd.Series(dtype=float),
             nbm_min=pd.Series(dtype=float),
-            station_icao="KJFK",
+            station_icao="KNYC",
         )
 
         pdf = compute_grand_ensemble_pdf(ensemble, valid_date, target="max")
@@ -451,7 +451,7 @@ class TestFix8ModelSlices:
             hrrr_hourly=pd.DataFrame(),
             nbm_max=pd.Series(dtype=float),
             nbm_min=pd.Series(dtype=float),
-            station_icao="KJFK",
+            station_icao="KNYC",
         )
 
         pdf = compute_grand_ensemble_pdf(ensemble, valid_date, target="max")
@@ -482,7 +482,7 @@ class TestFix8ModelSlices:
             model_slices={"gfs": gfs, "ifs": ifs, "aifs": aifs},
         )
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             grand_ensemble_pdf=pdf,
             calibrated_forecast=_make_forecast(mean=73.0, std=3.0),
         )
@@ -604,7 +604,7 @@ class TestFix10ObservationEdgeFormula:
         ]
         forecast = _make_forecast(mean=76.0, std=3.0)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             market_ticker="KXHIGHNY",
             metar_obs=obs,
             calibrated_forecast=forecast,
@@ -627,7 +627,7 @@ class TestFix10ObservationEdgeFormula:
         ]
         forecast = _make_forecast(mean=77.0, std=1.0)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             metar_obs=obs,
             calibrated_forecast=forecast,
         )
@@ -654,22 +654,22 @@ class TestFix11MetarPassthrough:
         """After refresh_forecast_data, _latest_metar should be populated."""
         from src.orchestrator import KalshiBotOrchestrator
 
-        orch = KalshiBotOrchestrator(stations=["KJFK"], dry_run=True)
+        orch = KalshiBotOrchestrator(stations=["KNYC"], dry_run=True)
         orch._station_config = {}
         orch.param_store.load = MagicMock(return_value=None)
 
-        mock_metars = [{"temp_f": 75.0, "station": "KJFK"}]
+        mock_metars = [{"temp_f": 75.0, "station": "KNYC"}]
         with patch("src.orchestrator.fetch_recent_metars", return_value=mock_metars):
             await orch.refresh_forecast_data()
 
-        assert "KJFK" in orch._latest_metar
-        assert orch._latest_metar["KJFK"] == mock_metars
+        assert "KNYC" in orch._latest_metar
+        assert orch._latest_metar["KNYC"] == mock_metars
 
     def test_signal_inputs_has_forecast_timestamp_field(self):
         """SignalInputs should accept a forecast_timestamp parameter."""
         ts = datetime(2026, 4, 16, 12, 0)
         inputs = SignalInputs(
-            station="KJFK",
+            station="KNYC",
             forecast_timestamp=ts,
         )
         assert inputs.forecast_timestamp == ts

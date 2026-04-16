@@ -44,7 +44,7 @@ class MetarObs:
     """A single METAR observation parsed into structured fields.
 
     Attributes:
-        station: ICAO station code (e.g., "KJFK").
+        station: ICAO station code (e.g., "KNYC").
         obs_time_utc: Observation time in UTC.
         temp_f: Temperature in Fahrenheit.
         dewpoint_f: Dewpoint temperature in Fahrenheit.
@@ -96,7 +96,7 @@ def fetch_recent_metars(
     as fallback if the primary fails.
 
     Args:
-        station_icao: ICAO station code (e.g., "KJFK").
+        station_icao: ICAO station code (e.g., "KNYC").
         hours_back: Number of hours of history to fetch (default: 6).
 
     Returns:

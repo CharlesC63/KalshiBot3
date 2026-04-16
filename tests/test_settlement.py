@@ -38,7 +38,7 @@ def forecast_near_85() -> CalibratedForecast:
         sigma_cal=2.0,
         params_used=EMOSParams(a=0.5, b=0.98, c=1.0, d=1.2),
         valid_date="2024-07-15",
-        station="KJFK",
+        station="KNYC",
     )
 
 
@@ -50,7 +50,7 @@ def forecast_near_83() -> CalibratedForecast:
         sigma_cal=2.0,
         params_used=EMOSParams(a=0.5, b=0.98, c=1.0, d=1.2),
         valid_date="2024-07-15",
-        station="KJFK",
+        station="KNYC",
     )
 
 
@@ -128,8 +128,8 @@ class TestDSTWindowStandard:
 
     def test_standard_time_window(self, si: SettlementIntelligence):
         """In January (standard time), window should be midnight-to-midnight LST."""
-        # KJFK is America/New_York: EST = UTC-5
-        start, end = si.get_dst_observation_window("KJFK", date(2024, 1, 15))
+        # KNYC is America/New_York: EST = UTC-5
+        start, end = si.get_dst_observation_window("KNYC", date(2024, 1, 15))
 
         # Midnight EST = 05:00 UTC
         assert start.hour == 5
@@ -143,7 +143,7 @@ class TestDSTWindowStandard:
 
     def test_chicago_standard_time(self, si: SettlementIntelligence):
         """Chicago (CST = UTC-6) in December."""
-        start, end = si.get_dst_observation_window("KORD", date(2024, 12, 20))
+        start, end = si.get_dst_observation_window("KMDW", date(2024, 12, 20))
 
         # Midnight CST = 06:00 UTC
         assert start.hour == 6
@@ -165,11 +165,11 @@ class TestDSTWindowDaylight:
     def test_dst_active_window(self, si: SettlementIntelligence):
         """In July (DST active), window should still be midnight LST = 1 AM LDT.
 
-        KJFK: During EDT, midnight EST = 1:00 AM EDT.
+        KNYC: During EDT, midnight EST = 1:00 AM EDT.
         But the window is defined in LST (EST), so:
         - midnight EST = 05:00 UTC (same as winter)
         """
-        start, end = si.get_dst_observation_window("KJFK", date(2024, 7, 15))
+        start, end = si.get_dst_observation_window("KNYC", date(2024, 7, 15))
 
         # Midnight EST = 05:00 UTC regardless of DST
         assert start.hour == 5
@@ -185,8 +185,8 @@ class TestDSTWindowDaylight:
         This is the key insight: NWS CLI uses LST, so the UTC offset
         for the observation window is always the STANDARD time offset.
         """
-        start_jan, _ = si.get_dst_observation_window("KJFK", date(2024, 1, 15))
-        start_jul, _ = si.get_dst_observation_window("KJFK", date(2024, 7, 15))
+        start_jan, _ = si.get_dst_observation_window("KNYC", date(2024, 1, 15))
+        start_jul, _ = si.get_dst_observation_window("KNYC", date(2024, 7, 15))
 
         assert start_jan.hour == start_jul.hour, (
             f"Standard time start {start_jan.hour}:00 UTC != "
@@ -208,7 +208,7 @@ class TestMarketStructureParsing:
 
         assert struct.threshold_f == 85.0
         assert struct.comparison == ComparisonType.ABOVE
-        assert struct.station_icao == "KJFK"
+        assert struct.station_icao == "KNYC"
         assert struct.market_type == "high_temp"
 
     def test_low_temp_ticker(self, si: SettlementIntelligence):
@@ -222,7 +222,7 @@ class TestMarketStructureParsing:
 
         assert struct.threshold_f == 32.0
         assert struct.comparison == ComparisonType.BELOW
-        assert struct.station_icao == "KORD"
+        assert struct.station_icao == "KMDW"
         assert struct.market_type == "low_temp"
 
     def test_title_only_parsing(self, si: SettlementIntelligence):
@@ -236,7 +236,7 @@ class TestMarketStructureParsing:
 
         assert struct.threshold_f == 85.0
         assert struct.comparison == ComparisonType.ABOVE
-        assert struct.station_icao == "KJFK"
+        assert struct.station_icao == "KNYC"
 
     def test_dallas_market(self, si: SettlementIntelligence):
         """Parse a Dallas market."""
@@ -270,19 +270,19 @@ class TestNWSBiasCorrection:
 
     def test_winter_min_bias(self, si: SettlementIntelligence):
         """Winter minimum forecasts should have warm bias (negative correction)."""
-        bias = si.get_nws_bias_correction("KJFK", "min", 1)
+        bias = si.get_nws_bias_correction("KNYC", "min", 1)
         assert bias < 0, "Winter min should have warm bias (NWS over-forecasts)"
         assert abs(bias) >= 2.0, "Winter min bias should be substantial (2-6F)"
 
     def test_summer_max_bias(self, si: SettlementIntelligence):
         """Summer maximum forecasts should have minimal bias."""
-        bias = si.get_nws_bias_correction("KJFK", "max", 7)
+        bias = si.get_nws_bias_correction("KNYC", "max", 7)
         assert abs(bias) <= 1.0, "Summer max bias should be within +/-1F"
 
     def test_station_specific_override(self, si: SettlementIntelligence):
         """Denver winter min should have amplified cold bias due to altitude."""
         den_bias = si.get_nws_bias_correction("KDEN", "min", 1)
-        generic_bias = si.get_nws_bias_correction("KJFK", "min", 1)
+        generic_bias = si.get_nws_bias_correction("KNYC", "min", 1)
         assert abs(den_bias) > abs(generic_bias), (
             "Denver should have larger winter min bias than generic"
         )
@@ -303,7 +303,7 @@ class TestFullSettlementPipeline:
         result = si.compute_settlement_probability(
             calibrated_forecast=forecast_near_85,
             market=market,
-            station="KJFK",
+            station="KNYC",
             target_date=date(2024, 7, 15),
         )
 
@@ -324,7 +324,7 @@ class TestFullSettlementPipeline:
         result = si.compute_settlement_probability(
             calibrated_forecast=forecast_near_85,
             market=market,
-            station="KJFK",
+            station="KNYC",
             target_date=date(2024, 7, 15),
         )
 
